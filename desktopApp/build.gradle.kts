@@ -1,0 +1,50 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.compose)
+}
+kotlin { jvmToolchain(17) }
+dependencies {
+    implementation(project(":ui"))
+    implementation(compose.desktop.currentOs)
+    implementation(libs.coroutines.swing)
+}
+
+// Google's client ID for installed apps, from local.properties (never committed). See docs/GOOGLE_SETUP.md.
+val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+val oauth by tasks.registering {
+    val id = local.getProperty("google.desktop.clientId", ""); val secret = local.getProperty("google.desktop.clientSecret", "")
+    val out = layout.buildDirectory.dir("oauth")
+    inputs.property("id", id); inputs.property("secret", secret); outputs.dir(out)
+    doLast { out.get().file("oauth.properties").asFile.writeText("clientId=$id\nclientSecret=$secret\n") }
+}
+sourceSets.main { resources.srcDir(oauth) }
+
+compose.desktop {
+    application {
+        mainClass = "app.fukreader.desktop.MainKt"
+        // Homebrew's Java links to Homebrew libraries, so an app packaged with it only runs on this Mac.
+        // Point packaging.jdk in local.properties at another JDK 17 (such as Amazon Corretto) to share the .dmg.
+        local.getProperty("packaging.jdk")?.let { javaHome = it }
+        jvmArgs("-Xmx1200m", "-XX:+UseZGC", "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
+        if (project.hasProperty("simulate")) jvmArgs("-Dfukreader.drive=http://127.0.0.1:8099")
+        if (project.hasProperty("profile")) jvmArgs("-Dfukreader.profile=1")
+        if (project.hasProperty("perf")) jvmArgs("-Dfukreader.perf=${project.property("perf")}", "-Xlog:gc:file=build/gc.log", "-Xlog:safepoint:file=build/safepoint.log")
+        nativeDistributions {
+            targetFormats(TargetFormat.Dmg)
+            packageName = "FUK READER"
+            packageVersion = "1.0.0"
+            // crypto.ec: without it the bundled Java cannot speak TLS to Google.
+            modules("java.sql", "java.naming", "java.management", "jdk.httpserver", "jdk.unsupported", "jdk.crypto.ec")
+            fileAssociation("application/vnd.comicbook+zip", "cbz", "Comic Book Archive")
+            macOS {
+                bundleID = "app.fukreader"
+                dockName = "FU#K READER"
+                iconFile.set(project.file("icon.icns"))
+            }
+        }
+    }
+}

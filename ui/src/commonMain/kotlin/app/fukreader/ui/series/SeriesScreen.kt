@@ -1,0 +1,235 @@
+package app.fukreader.ui.series
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.fukreader.engine.library.Issue
+import app.fukreader.engine.library.OfflineState
+import app.fukreader.engine.library.SourceKind
+import app.fukreader.engine.library.Title
+import app.fukreader.ui.app.AppModel
+import app.fukreader.ui.app.hero
+import app.fukreader.ui.design.*
+import app.fukreader.ui.library.Cover
+import app.fukreader.ui.library.coverText
+import app.fukreader.ui.motion.Motion
+import kotlin.time.Instant
+
+@Composable
+fun SeriesScreen(model: AppModel, titleId: String, wide: Boolean, top: Dp, bottom: Dp) {
+    // Keep showing the title while it animates away after being removed.
+    var last by remember { mutableStateOf<Title?>(null) }
+    val title = model.library.title(titleId)?.also { last = it } ?: last ?: return
+    var newest by remember { mutableStateOf(false) }
+    val shown = app.fukreader.ui.motion.rampUp(title.issues.size)
+    val issues = remember(title, newest, shown) { (if (newest) title.issues.reversed() else title.issues).take(shown) }
+    if (wide) Wide(model, title, issues, newest) { newest = !newest } else Phone(model, title, issues, newest, top, bottom) { newest = !newest }
+}
+
+private fun continueText(t: Title, page: Boolean): String {
+    val n = t.next; val number = n.number ?: n.label
+    return when { n.isReading -> "Continue $number" + if (page) " · p.${n.position!!.page + 1}" else ""; t.isFinished -> "Read again"; else -> "Read $number" }
+}
+
+@Composable
+private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, top: Dp, bottom: Dp, flip: () -> Unit) {
+    val tint by animateColorAsState(model.covers.tint(t.cover), Motion.fade(400))
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().background(tint).halftone().padding(start = 20.dp, end = 20.dp, top = top + 8.dp, bottom = 20.dp), Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                IconBox(Glyphs.Back, "Back to library", { model.back() }, background = Ink.Background); IconBox(if (menu) Glyphs.Close else Glyphs.More, "More options", { menu = !menu }, background = Ink.Background)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
+                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 6.dp).shadow(14.dp, RoundedCornerShape(6.dp)).size(96.dp, 144.dp), 6.dp, coverText(t.name), 18, 9.dp, tinted = true)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Display(t.name, if (t.name.length > 22) 24 else 30, Ink.Background, lineHeight = 1f, maxLines = 3)
+                    Label("${plural(t.issues.size, "issue")} · ${formatBytes(t.size)} · ${t.readCount} read", 13, 600, Ink.Background, tabular = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (t.source == SourceKind.DRIVE) DriveMark(14.dp, Ink.Background); Label(t.path, 12, 500, Ink.Background, maxLines = 1)
+                    }
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(menu) {
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), Arrangement.spacedBy(10.dp)) {
+                FilledButton(if (t.isFinished) "Mark unread" else "Mark all read", { model.markRead(t.issues, !t.isFinished); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
+                if (t.source == SourceKind.LOCAL) FilledButton("Remove from shelf", { model.act { model.engine.store.removeLocal(t.issues.map { it.id }) }; model.back() }, Modifier.weight(1f), Ink.Surface, Ink.Hot, 44.dp, 12.dp, 13, 600)
+                else if (t.issues.any { it.offline != OfflineState.NONE }) FilledButton("Remove downloads", { model.removeDownload(t.issues); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
+            }
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 24.dp)) {
+            item("go") {
+                Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
+                    FilledButton(continueText(t, true), { model.read(t.next, "title-" + t.id) }, Modifier.weight(1f), Ink.Paper, height = 50.dp, size = 15) { Icon(Glyphs.Play, 16.dp, Ink.Background) }
+                    if (t.source == SourceKind.DRIVE) DownloadAll(model, t)
+                }
+            }
+            item("head") {
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Label("All issues", 17, 700)
+                    Row(Modifier.press(flip).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Label(if (newest) "Newest first" else "Issue order", 13, color = Ink.Soft); Icon(Glyphs.Sort, 14.dp, Ink.Soft) }
+                }
+            }
+            items(issues, key = { it.id }) { i ->
+                Column(Modifier.animateItem(placementSpec = Motion.smooth())) {
+                    Row(Modifier.press({ model.read(i, "issue-" + i.id) }, i.longLabel).fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                        Cover(model.covers, i, Modifier.hero("issue-" + i.id, 4.dp).size(40.dp, 60.dp), 4.dp, i.number, 11, 4.dp, if (i.isRead) .55f else 1f)
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                            Label(i.label, 15, 600, maxLines = 1)
+                            Label(listOfNotNull(i.fileName, i.pageCount?.let { "$it pp" }, formatBytes(i.size)).joinToString(" · "), 12, color = Ink.Muted, maxLines = 1)
+                        }
+                        OfflineMark(model, i, hideCloud = true)
+                        val (text, bg, fg) = when { i.isRead -> Triple("Read", Ink.Line, Ink.Muted); i.isReading -> Triple("${(i.fraction * 100).toInt()}%", Ink.Accent, Ink.Background); i.isNew -> Triple("NEW", Ink.Hot, Ink.Background); else -> Triple("Unread", Color.Transparent, Ink.Soft) }
+                        Pill(text, bg, fg, padH = 9.dp, padV = 4.dp)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadAll(model: AppModel, t: Title) {
+    val left = t.issues.filter { it.offline != OfflineState.READY }; val queued = t.issues.count { it.offline == OfflineState.QUEUED }
+    Box(
+        Modifier.press({ if (queued > 0) model.removeDownload(t.issues.filter { it.offline == OfflineState.QUEUED }) else model.download(left) }, if (queued > 0) "Stop downloading" else "Download all issues for offline reading", shape = RoundedCornerShape(14.dp), enabled = left.isNotEmpty())
+            .size(50.dp).clip(RoundedCornerShape(14.dp)).background(Ink.Surface), Alignment.Center,
+    ) {
+        if (queued > 0) Ring((t.issues.size - left.size + left.sumOf { (model.downloading[it.id] ?: 0f).toDouble() }.toFloat()) / t.issues.size, 22.dp)
+        else Icon(if (left.isEmpty()) Glyphs.Check else Glyphs.Download, 20.dp, if (left.isEmpty()) Ink.Green else Ink.Paper)
+    }
+}
+
+/** Cloud, ring, tick or warning. Tap to download or remove. */
+@Composable
+fun OfflineMark(model: AppModel, i: Issue, hideCloud: Boolean = false) {
+    if (i.source == SourceKind.LOCAL) { if (!hideCloud) Icon(Glyphs.Check, 14.dp, Ink.Green, 2.6f); return }
+    if (hideCloud && i.offline == OfflineState.NONE) return
+    val (label, action) = when (i.offline) {
+        OfflineState.NONE -> "In Drive only. Download" to { model.download(listOf(i)) }
+        OfflineState.FAILED -> "Download failed. Try again" to { model.download(listOf(i)) }
+        OfflineState.QUEUED -> "Downloading. Stop" to { model.removeDownload(listOf(i)) }
+        OfflineState.READY -> "Downloaded. Remove" to { model.removeDownload(listOf(i)) }
+    }
+    Box(Modifier.press(action, label, shape = RoundedCornerShape(8.dp)).size(28.dp), Alignment.Center) {
+        when (i.offline) {
+            OfflineState.NONE -> Icon(Glyphs.Cloud, 14.dp, Ink.Dim); OfflineState.FAILED -> Icon(Glyphs.Warning, 15.dp, Ink.Hot)
+            OfflineState.QUEUED -> Ring(model.downloading[i.id] ?: 0f, 15.dp); OfflineState.READY -> Icon(Glyphs.Check, 14.dp, Ink.Green, 2.6f)
+        }
+    }
+}
+
+// ---- Mac ----
+
+@Composable
+private fun Wide(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, flip: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().height(56.dp).then(app.fukreader.ui.app.LocalWindowDrag.current).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.press({ model.back() }, "Back to all titles", shape = RoundedCornerShape(8.dp)).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Glyphs.Back, 14.dp, Ink.Muted, 2.4f); Label("All titles", 13, color = Ink.Muted) }
+        Label("/", 13, color = Ink.Faint); Label(t.name, 13, 700, maxLines = 1)
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp)) {
+        item("head") {
+            Row(Modifier.padding(bottom = 20.dp), Arrangement.spacedBy(24.dp), Alignment.Bottom) {
+                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 8.dp).shadow(16.dp, RoundedCornerShape(8.dp)).size(128.dp, 192.dp), 8.dp, coverText(t.name), 24, 12.dp, tinted = true)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+                    Label(if (t.source == SourceKind.DRIVE) "TITLE · GOOGLE DRIVE" else "TITLE · ${model.host.deviceName.uppercase()}", 12, 700, Ink.Accent, tracking = 1f)
+                    Display(t.name, if (t.name.length > 20) 32 else 44, lineHeight = 1f, maxLines = 2)
+                    Label("${plural(t.issues.size, "issue")} · ${formatBytes(t.size)} · ${t.readCount} read" + if (t.newCount > 0) " · ${t.newCount} new since last sync" else "", 14, color = Ink.Body, tabular = true)
+                    Label(t.path, 12, color = Ink.Dim, maxLines = 1)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledButton(continueText(t, false), { model.read(t.next, "title-" + t.id) }, height = 40.dp, corner = 10.dp, size = 14) { Icon(Glyphs.Play, 14.dp, Ink.Background) }
+                    if (t.source == SourceKind.DRIVE) {
+                        val left = t.issues.filter { it.offline != OfflineState.READY }; val busy = t.issues.filter { it.offline == OfflineState.QUEUED }
+                        FilledButton(if (busy.isNotEmpty()) "Stop" else if (left.isEmpty()) "Downloaded" else "Download all", { if (busy.isNotEmpty()) model.removeDownload(busy) else model.download(left) }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp) {
+                            if (busy.isNotEmpty()) Ring((t.issues.size - left.size + left.sumOf { (model.downloading[it.id] ?: 0f).toDouble() }.toFloat()) / t.issues.size, 14.dp) else Icon(if (left.isEmpty()) Glyphs.Check else Glyphs.Download, 14.dp, if (left.isEmpty()) Ink.Green else Ink.Paper)
+                        }
+                    } else FilledButton("Remove from shelf", { model.act { model.engine.store.removeLocal(t.issues.map { it.id }) }; model.back() }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp)
+                    FilledButton(if (t.isFinished) "Mark unread" else "Mark all read", { model.markRead(t.issues, !t.isFinished) }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp)
+                }
+            }
+        }
+        item("columns") {
+            Cells(34.dp) {
+                Row(Modifier.weight(18f).press(flip), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Head("ISSUE"); Icon(Glyphs.Sort, 11.dp, if (newest) Ink.Accent else Ink.Dim) }
+                Head("FILE", 26f); Head("PAGES", 8f, TextAlign.End); Head("SIZE", 10f, TextAlign.End); Head("ADDED", 11f); Head("PROGRESS", 19f); Head("OFFLINE", 8f, TextAlign.Center)
+            }
+        }
+        items(issues, key = { it.id }) { i ->
+            Cells(44.dp, Modifier.animateItem(placementSpec = Motion.smooth()).press({ model.read(i, "issue-" + i.id) }, i.longLabel, lift = 1f, shape = RoundedCornerShape(6.dp)).rowHover(i.isReading)) {
+                Row(Modifier.weight(18f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Cover(model.covers, i, Modifier.hero("issue-" + i.id, 3.dp).size(24.dp, 36.dp), 3.dp, dim = if (i.isRead) .55f else 1f); Label(i.label, 13, 600, maxLines = 1)
+                }
+                Label(i.fileName, 13, 500, Ink.Muted, Modifier.weight(26f), maxLines = 1); Label(i.pageCount?.toString() ?: "–", 13, 500, modifier = Modifier.weight(8f), align = TextAlign.End, tabular = true)
+                Label(formatBytes(i.size), 13, 500, Ink.Muted, Modifier.weight(10f), align = TextAlign.End, tabular = true); Label(shortDate(i.added), 13, 500, Ink.Muted, Modifier.weight(11f), maxLines = 1)
+                Row(Modifier.weight(19f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    when {
+                        i.isReading -> { ProgressLine(i.fraction, Modifier.width(60.dp)); Label("p.${i.position!!.page + 1} / ${i.position!!.count}", 13, 700, Ink.Accent, tabular = true, maxLines = 1) }
+                        i.isRead -> Label("Read", 13, 500, Ink.Dim); i.isNew -> Pill("NEW", Ink.Hot, Ink.Background, 10); else -> Label("Unread", 13, 500, Ink.Soft)
+                    }
+                }
+                Box(Modifier.weight(8f), Alignment.Center) { OfflineMark(model, i) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.rowHover(active: Boolean): Modifier {
+    var over by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (active) Ink.RowActive else if (over) Ink.Bar else Ink.Background, Motion.fade(120))
+    return this.background(bg).then(Modifier.pointerHover { over = it })
+}
+
+private fun Modifier.pointerHover(on: (Boolean) -> Unit) = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) when (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).type) {
+            androidx.compose.ui.input.pointer.PointerEventType.Enter -> on(true); androidx.compose.ui.input.pointer.PointerEventType.Exit -> on(false); else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun Cells(height: Dp, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Column {
+    Row(modifier.fillMaxWidth().height(height).padding(horizontal = 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically, content); Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+}
+
+@Composable private fun Head(text: String) = Label(text, 11, 700, Ink.Dim, tracking = .8f, maxLines = 1)
+@Composable private fun RowScope.Head(text: String, weight: Float, align: TextAlign = TextAlign.Start) = Label(text, 11, 700, Ink.Dim, Modifier.weight(weight), tracking = .8f, maxLines = 1, align = align)
+
+private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+private fun shortDate(ms: Long): String {
+    val s = Instant.fromEpochMilliseconds(ms).toString(); val year = s.take(4); val now = kotlin.time.Clock.System.now().toString().take(4)
+    return MONTHS[s.substring(5, 7).toInt() - 1] + " " + s.substring(8, 10).trimStart('0') + if (year != now) ", $year" else ""
+}

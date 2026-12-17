@@ -1,0 +1,76 @@
+CREATE TABLE setting (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE title (
+  id TEXT NOT NULL PRIMARY KEY,
+  source TEXT NOT NULL,            -- DRIVE or LOCAL
+  name TEXT NOT NULL,
+  path TEXT NOT NULL
+);
+
+CREATE TABLE issue (
+  id TEXT NOT NULL PRIMARY KEY,    -- Drive file id, or local:<hash>
+  title_id TEXT NOT NULL,
+  parent TEXT,                     -- Drive folder id
+  name TEXT NOT NULL,
+  location TEXT,                   -- path or content URI of a local file
+  size INTEGER NOT NULL,
+  version TEXT NOT NULL,           -- changes when the file's content changes
+  added INTEGER NOT NULL,
+  fresh INTEGER NOT NULL,
+  page_count INTEGER
+);
+CREATE INDEX issue_title ON issue(title_id);
+
+-- Every Drive folder inside the library, so a change feed entry can be matched to its title.
+CREATE TABLE folder (id TEXT NOT NULL PRIMARY KEY, parent TEXT, title_id TEXT NOT NULL);
+
+-- No foreign keys: positions outlive a file that is removed and comes back.
+CREATE TABLE progress (
+  issue_id TEXT NOT NULL PRIMARY KEY,
+  page INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  finished INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE TABLE bookmark (
+  issue_id TEXT NOT NULL, page INTEGER NOT NULL, active INTEGER NOT NULL, updated INTEGER NOT NULL,
+  PRIMARY KEY (issue_id, page)
+);
+CREATE TABLE download (issue_id TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, version TEXT NOT NULL, queued INTEGER NOT NULL);
+
+settingGet: SELECT value FROM setting WHERE key = ?;
+settingPut: INSERT OR REPLACE INTO setting(key, value) VALUES (?, ?);
+settingDelete: DELETE FROM setting WHERE key = ?;
+settings: SELECT * FROM setting;
+
+titles: SELECT * FROM title;
+titlePut: INSERT OR REPLACE INTO title(id, source, name, path) VALUES (?, ?, ?, ?);
+titleDeleteEmpty: DELETE FROM title WHERE id NOT IN (SELECT DISTINCT title_id FROM issue);
+
+issues:
+SELECT i.*, p.page, p.count, p.finished, p.updated, d.state AS download
+FROM issue i LEFT JOIN progress p ON p.issue_id = i.id LEFT JOIN download d ON d.issue_id = i.id;
+issueGet: SELECT * FROM issue WHERE id = ?;
+issuePut: INSERT OR REPLACE INTO issue(id, title_id, parent, name, location, size, version, added, fresh, page_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+issueDelete: DELETE FROM issue WHERE id = ?;
+issuesOfSource: SELECT i.* FROM issue i JOIN title t ON t.id = i.title_id WHERE t.source = ?;
+issuePages: UPDATE issue SET page_count = ? WHERE id = ?;
+issueSeen: UPDATE issue SET fresh = 0 WHERE id = ? AND fresh = 1;
+
+folders: SELECT * FROM folder;
+folderPut: INSERT OR REPLACE INTO folder(id, parent, title_id) VALUES (?, ?, ?);
+folderDelete: DELETE FROM folder WHERE id = ?;
+foldersClear: DELETE FROM folder;
+
+progressGet: SELECT * FROM progress WHERE issue_id = ?;
+progressPut: INSERT OR REPLACE INTO progress(issue_id, page, count, finished, updated) VALUES (?, ?, ?, ?, ?);
+progressAll: SELECT * FROM progress WHERE issue_id NOT LIKE 'local:%';
+bookmarksOf: SELECT page FROM bookmark WHERE issue_id = ? AND active = 1 ORDER BY page;
+bookmarkPut: INSERT OR REPLACE INTO bookmark(issue_id, page, active, updated) VALUES (?, ?, ?, ?);
+bookmarkGet: SELECT * FROM bookmark WHERE issue_id = ? AND page = ?;
+bookmarkAll: SELECT * FROM bookmark WHERE issue_id NOT LIKE 'local:%';
+
+downloadPut: INSERT OR REPLACE INTO download(issue_id, state, version, queued) VALUES (?, ?, ?, ?);
+downloadGet: SELECT * FROM download WHERE issue_id = ?;
+downloadDelete: DELETE FROM download WHERE issue_id = ?;
+downloads: SELECT * FROM download ORDER BY queued;
