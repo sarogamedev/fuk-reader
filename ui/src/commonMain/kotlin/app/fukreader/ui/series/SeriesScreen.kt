@@ -53,10 +53,17 @@ fun SeriesScreen(model: AppModel, titleId: String, wide: Boolean, top: Dp, botto
     if (model.library.title(titleId) == null) androidx.compose.runtime.LaunchedEffect(Unit) { if (model.screen == app.fukreader.ui.app.Screen.Series(titleId)) model.back() }
     var newest by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(title.next.id) { model.engine.comics.prepare(title.next) }
-    val shown = app.fukreader.ui.motion.rampUp(title.issues.size)
-    val issues = remember(title, newest, shown) { (if (newest) title.issues.reversed() else title.issues).take(shown) }
+    val shown = app.fukreader.ui.motion.rampUp(title.issues.size * 2)
+    // The series in this folder, each with the issues that lie here.
+    val groups = remember(model.library, title) { if (title.isSeries) emptyList() else { val here = title.issues.mapTo(HashSet()) { it.id }; model.library.series.mapNotNull { s -> s.issues.filter { it.id in here }.ifEmpty { null }?.let { s.copy(issues = it) } } } }
+    val together = groups.size > 1 && model.bySeriesInside
+    val issues: List<Any> = remember(title, groups, together, newest, shown) {
+        fun List<Issue>.turned() = if (newest) reversed() else this
+        (if (together) groups.flatMap { listOf<Any>(it) + it.issues.turned() } else title.issues.turned()).take(shown)
+    }
+    val switch: (@Composable (Modifier) -> Unit)? = if (groups.size < 2) null else { m -> Segments(listOf(false, true), model.bySeriesInside, { if (it) "By series" else "Reading order" }, { model.bySeriesInside = it }, m) }
     if (model.picking == Picking.ISSUES) androidx.compose.runtime.SideEffect { model.pickable = title.issues.map { it.id } }
-    if (wide) Wide(model, title, issues, newest) { newest = !newest } else Phone(model, title, issues, newest, top, bottom) { newest = !newest }
+    if (wide) Wide(model, title, issues, switch, newest) { newest = !newest } else Phone(model, title, issues, switch, newest, top, bottom) { newest = !newest }
 }
 
 private fun continueText(t: Title, page: Boolean): String {
@@ -65,7 +72,7 @@ private fun continueText(t: Title, page: Boolean): String {
 }
 
 @Composable
-private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, top: Dp, bottom: Dp, flip: () -> Unit) {
+private fun Phone(model: AppModel, t: Title, issues: List<Any>, switch: (@Composable (Modifier) -> Unit)?, newest: Boolean, top: Dp, bottom: Dp, flip: () -> Unit) {
     val tint by animateColorAsState(model.covers.tint(t.cover), Motion.fade(400))
     var menu by remember { mutableStateOf(false) }
     val mixed = t.issues.any { it.short == it.label }; val place = remember(t) { t.issues.withIndex().associate { it.value.id to it.index + 1 } }
@@ -100,13 +107,16 @@ private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolea
                     if (t.source == SourceKind.DRIVE) DownloadAll(model, t)
                 }
             }
+            if (switch != null) item("switch") { Box(Modifier.padding(top = 16.dp)) { switch(Modifier.fillMaxWidth()) } }
             item("head") {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Label("All issues", 17, 700, modifier = Modifier.weight(1f)); SelectIssues(model); Gap(16.dp)
                     Row(Modifier.press(flip).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Label(if (newest) "Newest first" else "Issue order", 13, color = Ink.Soft); Icon(Glyphs.Sort, 14.dp, Ink.Soft) }
                 }
             }
-            items(issues, key = { it.id }, contentType = { "issue" }) { i ->
+            items(issues, key = { if (it is Title) "s-" + it.id else (it as Issue).id }, contentType = { if (it is Title) "series" else "issue" }) { row ->
+            if (row is Title) return@items SeriesHeader(model, row, Modifier.animateItem(placementSpec = Motion.smooth()))
+            val i = row as Issue
                 Column(Modifier.animateItem(placementSpec = Motion.smooth())) {
                     val choosing = model.picking == Picking.ISSUES; val on = choosing && i.id in model.picked
                     Row(Modifier.press({ if (choosing) model.pick(Picking.ISSUES, i.id) else model.read(i, "issue-" + i.id) }, i.longLabel + if (on) ", selected" else "", onHold = { model.pick(Picking.ISSUES, i.id) }).fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
@@ -127,6 +137,12 @@ private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolea
         }
     }
 }
+
+/** Starts a series within a folder. Opens the series by itself. */
+@Composable
+private fun SeriesHeader(model: AppModel, s: Title, modifier: Modifier) = Row(
+    modifier.press({ model.open(app.fukreader.ui.app.Screen.Series(s.id)) }, "${s.name}, ${plural(s.issues.size, "issue")}").fillMaxWidth().padding(top = 22.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) { Label(s.name, 16, 700, Ink.Accent, Modifier.weight(1f, fill = false), maxLines = 1); Label("${s.issues.size}", 13, 600, Ink.Muted, tabular = true); Icon(Glyphs.Forward, 12.dp, Ink.Dim, 2.4f) }
 
 @Composable
 private fun SelectIssues(model: AppModel) = Label(if (model.picking == Picking.ISSUES) "Done" else "Select", 13, 600, Ink.Accent, Modifier.press({ if (model.picking == Picking.ISSUES) model.stopPicking() else model.pick(Picking.ISSUES) }).padding(vertical = 6.dp))
@@ -165,7 +181,7 @@ fun OfflineMark(model: AppModel, i: Issue, hideCloud: Boolean = false) {
 // ---- Mac ----
 
 @Composable
-private fun Wide(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, flip: () -> Unit) = Column(Modifier.fillMaxSize()) {
+private fun Wide(model: AppModel, t: Title, issues: List<Any>, switch: (@Composable (Modifier) -> Unit)?, newest: Boolean, flip: () -> Unit) = Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().height(56.dp).then(app.fukreader.ui.app.LocalWindowDrag.current).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Row(Modifier.press({ model.back() }, "Back to all titles", shape = RoundedCornerShape(8.dp)).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Glyphs.Back, 14.dp, Ink.Muted, 2.4f); Label("All titles", 13, color = Ink.Muted) }
         Label("/", 13, color = Ink.Faint); Label(t.name, 13, 700, modifier = Modifier.weight(1f), maxLines = 1)
@@ -196,13 +212,16 @@ private fun Wide(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean
                 }
             }
         }
+        if (switch != null) item("switch") { Box(Modifier.padding(bottom = 14.dp)) { switch(Modifier.width(280.dp)) } }
         item("columns") {
             Cells(34.dp) {
                 Row(Modifier.weight(a).press(flip), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Head("ISSUE"); Icon(Glyphs.Sort, 11.dp, if (newest) Ink.Accent else Ink.Dim) }
                 Head("FILE", c); Head("PAGES", 8f, TextAlign.End); Head("SIZE", 10f, TextAlign.End); Head("ADDED", 11f); Head("PROGRESS", 19f); Head("OFFLINE", 8f, TextAlign.Center)
             }
         }
-        items(issues, key = { it.id }, contentType = { "issue" }) { i ->
+        items(issues, key = { if (it is Title) "s-" + it.id else (it as Issue).id }, contentType = { if (it is Title) "series" else "issue" }) { row ->
+            if (row is Title) return@items SeriesHeader(model, row, Modifier.animateItem(placementSpec = Motion.smooth()))
+            val i = row as Issue
             val choosing = model.picking == Picking.ISSUES; val on = choosing && i.id in model.picked
             Cells(44.dp, Modifier.animateItem(placementSpec = Motion.smooth()).press({ if (choosing) model.pick(Picking.ISSUES, i.id) else model.read(i, "issue-" + i.id) }, i.longLabel + if (on) ", selected" else "", shape = RoundedCornerShape(6.dp), onHold = { model.pick(Picking.ISSUES, i.id) }).rowHover(i.isReading || on)) {
                 Row(Modifier.weight(a), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

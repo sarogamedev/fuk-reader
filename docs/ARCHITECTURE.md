@@ -24,6 +24,10 @@ A `.cbz` lists its pages at the end of the file, so one request finds them all. 
 
 `LibraryStore.putFolder` mirrors a folder: new files appear, missing ones go. Removing something hides its id, so the next look through the folder doesn't bring it back; adding the folder again does. `IssueName.all` names a title's files together, which is how a story arc across many series gets "Old Man Logan #01" instead of 241 times "Issue #01".
 
+## Folders and series
+
+A `Title` is normally a folder. `Library.series` holds the same issues again, collected by comic (`Series.kt`): the series comes from the file name, or from the folder if the name is only a number. Numbers that start over in a later year make a separate run, such as "Thor (2014)" and "Thor (2015)"; a series that carries on into the next year stays whole. Issues keep their ids in both views, so positions and downloads are shared. A series is only a view: removing one removes its issues, and `Screen.Reader.within` makes "next" follow it.
+
 ## From tap to page
 
 1. `ComicArchive.open` finds every page and where it is: for a `.cbz`, from the last 64 KB of the file.

@@ -98,10 +98,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-fun ReaderScreen(model: AppModel, issueId: String, from: String, wide: Boolean, top: Dp, bottom: Dp) {
+fun ReaderScreen(model: AppModel, issueId: String, from: String, within: String?, wide: Boolean, top: Dp, bottom: Dp) {
     // Taken once: saving the position updates the library after every turn, which is no business of this screen.
     val (issue, following) = remember(issueId) {
-        Snapshot.withoutReadObservation { val i = model.library.issue(issueId); i to i?.let { x -> model.library.title(x.titleId)?.issues?.let { l -> l.getOrNull(l.indexOfFirst { it.id == x.id } + 1) } } }
+        Snapshot.withoutReadObservation { val i = within?.let { w -> model.library.title(w)?.issues?.firstOrNull { it.id == issueId } } ?: model.library.issue(issueId); i to i?.let { x -> model.library.title(within ?: x.titleId)?.issues?.let { l -> l.getOrNull(l.indexOfFirst { it.id == x.id } + 1) } } }
     }
     if (issue == null) return
     val main = rememberCoroutineScope(); val still = LocalReduceMotion.current

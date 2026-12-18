@@ -23,6 +23,11 @@ data class Issue(
     /** 0..1 through the issue. */
     val fraction: Float get() = position?.let { if (it.finished) 1f else (it.page + 1f) / it.count.coerceAtLeast(1) } ?: 0f
     val cacheKey: String get() = version
+    /** The comic this is an issue of, whatever folder it lies in. */
+    val series: String get() = named.series.ifEmpty { titleName }
+    val year: Int? get() = named.year
+    internal val value: Float? get() = named.number?.drop(1)?.toFloatOrNull()
+    internal fun within(titleId: String, titleName: String) = copy(titleId = titleId, titleName = titleName, named = named.alone())
 }
 
 data class Title(val id: String, val name: String, val path: String, val source: SourceKind, val issues: List<Issue>) {
@@ -32,6 +37,8 @@ data class Title(val id: String, val name: String, val path: String, val source:
     val added = issues.maxOf { it.added }
     val lastRead = issues.maxOfOrNull { it.position?.updated ?: 0 } ?: 0
     val cover get() = issues.first()
+    /** Put together from issues that may lie in several folders. */
+    val isSeries get() = id.startsWith(SERIES)
     val isFinished get() = readCount == issues.size
     val isUnread get() = issues.all { it.position == null }
     val isReading get() = !isFinished && !isUnread
@@ -44,12 +51,17 @@ data class Library(val titles: List<Title> = emptyList(), val loaded: Boolean = 
     val continueReading by lazy { issues.filter { it.isReading }.sortedByDescending { it.position!!.updated } }
     val fresh by lazy { issues.filter { it.isNew }.sortedByDescending { it.added } }
     val offline by lazy { issues.filter { it.offline != OfflineState.NONE } }
-    fun title(id: String) = titles.firstOrNull { it.id == id }
+    /** Every issue again, collected by comic. */
+    val series by lazy { collectSeries(titles) }
+    fun title(id: String) = (if (id.startsWith(SERIES)) series else titles).firstOrNull { it.id == id }
     fun issue(id: String) = issues.firstOrNull { it.id == id }
 }
 
 /** Finds the issue number in names such as "Saga 012 (2013) (digital).cbz" or "One Piece v02 ch. 10.5.cbz". */
-data class IssueName(val stem: String, val number: String?, val full: String? = null) {
+data class IssueName(val stem: String, val number: String?, val full: String? = null, val series: String = "", val year: Int? = null) {
+    /** Among issues of its own series the series name needn't be repeated. */
+    internal fun alone() = if (full == "$series $number") copy(full = null) else this
+
     companion object {
         private val EXTENSION = Regex("""\.cb[zr]$""", RegexOption.IGNORE_CASE)
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]|\{[^}]*\}""")
@@ -58,6 +70,7 @@ data class IssueName(val stem: String, val number: String?, val full: String? = 
         private val VOLUME = Regex("""(?:\b|_)(?:volume|vol|v)[\s._-]*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
         private val PLAIN = Regex("""(?<![\w.])(\d+(?:\.\d+)?)(?![\w])""")
         private val ORDER = Regex("""^(\d{1,4})(?:\s*[-.]\s+|\s+)(?=\S)""")
+        private val YEAR = Regex("""\((?:[^()]*\D)?((?:19|20)\d{2})\b[^()]*\)""")
         private val SITE = Regex("""\S+\.(?:info|com|net|org)\b""", RegexOption.IGNORE_CASE)
 
         private fun stem(fileName: String) = fileName.replace(EXTENSION, "").replace('_', ' ').trim()
@@ -76,11 +89,13 @@ data class IssueName(val stem: String, val number: String?, val full: String? = 
         fun series(fileName: String): String = split(stem(fileName)).first
 
         /** Series, number, and anything that follows, such as "A story". */
-        private fun split(stem: String): Triple<String, String?, String> {
+        private class Parts(val series: String, val number: String?, val rest: String, val unnamed: Boolean) { operator fun component1() = series; operator fun component2() = number; operator fun component3() = rest; val first get() = series; val second get() = number }
+        private fun split(stem: String): Parts {
             val core = stem.replace(BRACKETS, " ").replace(SITE, " "); val found = find(core)
             val cut = listOfNotNull(found, HASH.find(core), WORD.find(core), VOLUME.find(core)).minOfOrNull { it.range.first } ?: core.length
             fun tidy(s: String) = s.replace(Regex("\\s+"), " ").trim(' ', '-', ',', '.')
-            return Triple(tidy(core.take(cut)).ifEmpty { tidy(core) }, found?.groupValues?.get(1)?.let(::format), if (found == null) "" else tidy(core.substring(found.range.last + 1)))
+            val before = tidy(core.take(cut))
+            return Parts(before.ifEmpty { tidy(core) }, found?.groupValues?.get(1)?.let(::format), if (found == null) "" else tidy(core.substring(found.range.last + 1)), before.isEmpty())
         }
 
         /** True when the files are numbered in reading order in front of their names: "036 Old Man Logan 001". */
@@ -93,6 +108,15 @@ data class IssueName(val stem: String, val number: String?, val full: String? = 
          * a story arc across many series reads "Old Man Logan #01", without its place in the list.
          */
         fun all(fileNames: List<String>, title: String): List<IssueName> {
+            val listed = isReadingList(fileNames)
+            return labelled(fileNames, title).mapIndexed { i, name ->
+                val parts = split(stem(fileNames[i]).let { if (listed) it.replace(ORDER, "") else it })
+                // "Saga/012.cbz": the folder is the only one that says which comic it is.
+                name.copy(series = if (parts.unnamed) title else parts.series, year = YEAR.find(stem(fileNames[i]))?.groupValues?.get(1)?.toInt())
+            }
+        }
+
+        private fun labelled(fileNames: List<String>, title: String): List<IssueName> {
             val listed = isReadingList(fileNames)
             val parts = fileNames.map { n -> split(stem(n).let { if (listed) it.replace(ORDER, "") else it }) }
             val mixed = parts.mapTo(HashSet()) { it.first.lowercase() }.size > 1 && (listed || parts.groupingBy { it.first.lowercase() }.eachCount().values.max() < fileNames.size * .8)

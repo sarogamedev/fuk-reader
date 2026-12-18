@@ -44,7 +44,7 @@ class LibraryStore(internal val db: ComicDb, private val io: CoroutineDispatcher
                 )
             }.sortedWith { a, b -> NaturalOrder.compare(a.fileName, b.fileName) }
             if (issues.isEmpty()) null else Title(t.id, t.name, t.path, source, issues)
-        }, loaded = true).also { named = now }
+        }, loaded = true).also { named = now; it.series }
     }.distinctUntilChanged().flowOn(io)
 
     fun setting(key: String): Flow<String?> = q.settings().asFlow().mapToList(io).map { l -> l.firstOrNull { it.key == key }?.value_ }

@@ -93,7 +93,7 @@ fun App(model: AppModel) {
                                 Screen.Offline -> Box(frame) { OfflineScreen(model, wide, top, low) }
                                 Screen.Settings -> Box(frame) { SettingsScreen(model, wide, top, low) }
                                 is Screen.Series -> Box(frame) { SeriesScreen(model, s.titleId, wide, top, bottom) }
-                                is Screen.Reader -> ReaderScreen(model, s.issueId, s.from, wide, top, bottom)
+                                is Screen.Reader -> ReaderScreen(model, s.issueId, s.from, s.within, wide, top, bottom)
                             }
                         }
                     }

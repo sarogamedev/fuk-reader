@@ -32,8 +32,8 @@ sealed interface Screen {
     data object Local : Screen
     data object Settings : Screen
     data class Series(val titleId: String) : Screen
-    /** [from] names the cover the reader opens out of. */
-    data class Reader(val issueId: String, val from: String) : Screen
+    /** [from] names the cover the reader opens out of. [within] is the series being read, if that decides which issue is next. */
+    data class Reader(val issueId: String, val from: String, val within: String? = null) : Screen
 }
 
 enum class Filter(val label: String) { ALL("All"), READING("Reading"), UNREAD("Unread"), FINISHED("Finished") }
@@ -150,14 +150,18 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     }
     fun pickAll(on: Boolean) { picked.clear(); if (on) picked += pickable }
     fun stopPicking() { picking = null; picked.clear() }
-    val pickedTitles get() = if (picking == Picking.TITLES) library.titles.filter { it.id in picked } else emptyList()
+    val pickedTitles get() = if (picking == Picking.TITLES) picked.mapNotNull(library::title) else emptyList()
     val pickedIssues get() = if (picking == Picking.TITLES) pickedTitles.flatMap { it.issues } else library.issues.filter { it.id in picked }
 
     fun remove(what: Ask) {
         ask = null; stopPicking()
         act {
             engine.downloads.remove(what.all.filter { it.offline != app.fukreader.engine.library.OfflineState.NONE })
-            if (what is Ask.Titles) engine.store.remove(emptyList(), what.titles) else engine.store.remove(what.all, emptyList())
+            if (what is Ask.Titles) {
+                // A series is only a view: what goes are its issues, wherever they lie.
+                val (series, folders) = what.titles.partition { it.isSeries }
+                engine.store.remove(series.flatMap { it.issues }.mapNotNull { library.issue(it.id) }, folders)
+            } else engine.store.remove(what.all, emptyList())
             notice = if (what is Ask.Titles) "Removed ${if (what.titles.size == 1) what.titles[0].name else "${what.titles.size} titles"}" else "Removed ${if (what.all.size == 1) what.all[0].longLabel else "${what.all.size} issues"}"
         }
     }
@@ -168,8 +172,9 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     fun tab(s: Screen) { stopPicking(); adding = false; while (stack.size > 0) stack.removeAt(stack.lastIndex); stack += s }
     fun back() { if (ask != null) ask = null else if (adding) adding = false else if (picking != null) stopPicking() else if (stack.size > 1) { heroes.depart(); stack.removeAt(stack.lastIndex) } else if (screen !is Screen.Home && library.titles.isNotEmpty()) tab(Screen.Home()) }
     val canGoBack get() = ask != null || adding || picking != null || stack.size > 1 || (screen != Screen.Home() && screen != Screen.Connect && library.titles.isNotEmpty())
-    fun read(issue: Issue, from: String) = open(Screen.Reader(issue.id, from))
-    fun replaceReader(issue: Issue) { stack[stack.lastIndex] = Screen.Reader(issue.id, "next") }
+    fun read(issue: Issue, from: String) = open(reader(issue, from))
+    private fun reader(issue: Issue, from: String) = Screen.Reader(issue.id, from, issue.titleId.takeIf { library.title(it)?.isSeries == true })
+    fun replaceReader(issue: Issue) { stack[stack.lastIndex] = reader(issue, "next") }
 
     // ---- actions ----
 
@@ -235,6 +240,16 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var twoPages: Boolean
         get() = pref("two") != "0"
         set(v) { save("two", if (v) "1" else "0") }
+    /** The shelf shows series instead of folders. */
+    var bySeries: Boolean
+        get() = pref("shelf") == "series"
+        set(v) { save("shelf", if (v) "series" else "folders") }
+    /** Inside a folder of several series: each one together, instead of in reading order. */
+    var bySeriesInside: Boolean
+        get() = pref("inside") == "series"
+        set(v) { save("inside", if (v) "series" else "order") }
+    /** What the shelf shows: folders as they are, or every comic with all its issues. */
+    val shelf get() = if (bySeries) library.series else library.titles
     val lastSync get() = pref(DriveSync.LAST)?.toLongOrNull()
     val rootPath get() = pref(DriveSync.ROOT_PATH)
     val cacheLimit get() = pref(Engine.CACHE_LIMIT)?.toLongOrNull() ?: Engine.DEFAULT_CACHE

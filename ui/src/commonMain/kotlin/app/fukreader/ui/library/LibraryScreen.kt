@@ -66,7 +66,8 @@ import kotlin.time.Clock
 @Composable
 fun LibraryScreen(model: AppModel, initial: Filter, wide: Boolean, onlyLocal: Boolean = false, top: Dp = 0.dp, bottom: Dp = 0.dp) {
     var filter by remember(initial) { mutableStateOf(initial) }
-    val source = remember(model.library, onlyLocal) { if (onlyLocal) model.library.titles.filter { it.source == SourceKind.LOCAL } else model.library.titles }
+    val shelf = model.shelf
+    val source = remember(shelf, onlyLocal) { if (onlyLocal) shelf.filter { it.source == SourceKind.LOCAL } else shelf }
     val q = model.query.trim()
     val titles = remember(source, filter, q, model.sort) {
         source.filter { filter.keeps(it) && (q.isEmpty() || it.name.contains(q, true)) }.let { l ->
@@ -207,13 +208,23 @@ private fun ContinueRow(model: AppModel, issues: List<Issue>) = Column(verticalA
 }
 
 @Composable
-private fun TitlesHeading(model: AppModel, count: Int, wide: Boolean, onlyLocal: Boolean) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+private fun TitlesHeading(model: AppModel, count: Int, wide: Boolean, onlyLocal: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (!wide) ShelfSwitch(model, Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, if (wide) Alignment.CenterVertically else Alignment.Bottom) { HeadingRow(model, count, wide, onlyLocal) }
+}
+
+/** Folders as they are on disk or Drive, or every comic with its issues together. */
+@Composable
+private fun ShelfSwitch(model: AppModel, modifier: Modifier) = Segments(listOf(false, true), model.bySeries, { if (it) "By series" else "By folder" }, { if (it != model.bySeries) { model.stopPicking(); model.bySeries = it } }, modifier)
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.HeadingRow(model: AppModel, count: Int, wide: Boolean, onlyLocal: Boolean) {
     Row {
-        Label("Titles ", if (wide) 18 else 17, 700)
+        Label(if (model.bySeries) "Series " else "Titles ", if (wide) 18 else 17, 700)
         Label(if (wide) (if (onlyLocal) "· on ${model.host.deviceName}" else if (model.signedIn) "· from Google Drive" else "· $count") else "· $count", if (wide) 18 else 17, 500, Ink.Muted)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!wide) Label(model.sort.label, 13, color = Ink.Muted)
+        if (wide) ShelfSwitch(model, Modifier.width(220.dp)) else Label(model.sort.label, 13, color = Ink.Muted)
         Label(if (model.picking == Picking.TITLES) "Done" else "Select", 13, 600, Ink.Accent, Modifier.press({ if (model.picking == Picking.TITLES) model.stopPicking() else model.pick(Picking.TITLES) }).padding(vertical = 4.dp))
     }
 }

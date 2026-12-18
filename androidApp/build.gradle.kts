@@ -22,8 +22,8 @@ android {
         applicationId = "saro.app.fukreader"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.4.0"
         // "-Psimulate" builds an app that reads from the simulated Drive on this computer (devtools serve).
         val simulate = project.hasProperty("simulate")
         buildConfigField("String", "SIMULATED_DRIVE", if (simulate) "\"http://10.0.2.2:8099\"" else "\"\"")

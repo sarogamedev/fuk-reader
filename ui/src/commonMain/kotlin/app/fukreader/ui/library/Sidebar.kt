@@ -40,10 +40,10 @@ fun Sidebar(model: AppModel, modifier: Modifier = Modifier) = Row(modifier.fillM
         Row(Modifier.fillMaxWidth().then(app.fukreader.ui.app.LocalWindowDrag.current).padding(horizontal = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Logo(28.dp, 13, 7.dp); Display("FU#K READER", 15) }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Label("LIBRARY", 11, 700, Ink.Dim, Modifier.padding(start = 8.dp, bottom = 6.dp), tracking = 1f)
-            Item("All titles", lib.titles.size, here == Screen.Home(Filter.ALL)) { model.tab(Screen.Home(Filter.ALL)) }
-            Item("Continue reading", lib.titles.count(Filter.READING::keeps), here == Screen.Home(Filter.READING)) { model.tab(Screen.Home(Filter.READING)) }
-            Item("Unread", lib.titles.count(Filter.UNREAD::keeps), here == Screen.Home(Filter.UNREAD)) { model.tab(Screen.Home(Filter.UNREAD)) }
-            Item("Finished", lib.titles.count(Filter.FINISHED::keeps), here == Screen.Home(Filter.FINISHED)) { model.tab(Screen.Home(Filter.FINISHED)) }
+            Item("All titles", model.shelf.size, here == Screen.Home(Filter.ALL)) { model.tab(Screen.Home(Filter.ALL)) }
+            Item("Continue reading", model.shelf.count(Filter.READING::keeps), here == Screen.Home(Filter.READING)) { model.tab(Screen.Home(Filter.READING)) }
+            Item("Unread", model.shelf.count(Filter.UNREAD::keeps), here == Screen.Home(Filter.UNREAD)) { model.tab(Screen.Home(Filter.UNREAD)) }
+            Item("Finished", model.shelf.count(Filter.FINISHED::keeps), here == Screen.Home(Filter.FINISHED)) { model.tab(Screen.Home(Filter.FINISHED)) }
             Item("Downloaded", lib.offline.size, here == Screen.Offline) { model.tab(Screen.Offline) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
