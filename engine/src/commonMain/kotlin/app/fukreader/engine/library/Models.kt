@@ -8,13 +8,15 @@ data class Position(val page: Int, val count: Int, val finished: Boolean, val up
 data class Issue(
     val id: String, val titleId: String, val titleName: String, val source: SourceKind, val fileName: String, val location: String?,
     val size: Long, val version: String, val added: Long, val fresh: Boolean, val pageCount: Int?,
-    val position: Position?, val offline: OfflineState,
+    val position: Position?, val offline: OfflineState, val root: String? = null, private val named: IssueName = IssueName.parse(fileName, titleName),
 ) {
-    private val parsed = IssueName.parse(fileName, titleName)
     /** "#08", or null when the file name holds no number. */
-    val number: String? get() = parsed.number
-    val label: String get() = if (parsed.number != null) "Issue ${parsed.number}" else parsed.stem
-    val longLabel: String get() = if (parsed.number != null) "$titleName ${parsed.number}" else parsed.stem
+    val number: String? get() = named.number
+    /** In a reading list of several series each issue goes by its own name. */
+    val label: String get() = named.full ?: if (named.number != null) "Issue ${named.number}" else named.stem
+    val longLabel: String get() = named.full ?: if (named.number != null) "$titleName ${named.number}" else named.stem
+    /** Short text for buttons. */
+    val short: String get() = named.full ?: named.number ?: label
     val isRead get() = position?.finished == true
     val isReading get() = position != null && !position.finished
     val isNew get() = fresh && position == null
@@ -47,30 +49,55 @@ data class Library(val titles: List<Title> = emptyList(), val loaded: Boolean = 
 }
 
 /** Finds the issue number in names such as "Saga 012 (2013) (digital).cbz" or "One Piece v02 ch. 10.5.cbz". */
-data class IssueName(val stem: String, val number: String?) {
+data class IssueName(val stem: String, val number: String?, val full: String? = null) {
     companion object {
+        private val EXTENSION = Regex("""\.cb[zr]$""", RegexOption.IGNORE_CASE)
         private val BRACKETS = Regex("""\([^)]*\)|\[[^]]*]|\{[^}]*\}""")
         private val HASH = Regex("""#\s*(\d+(?:\.\d+)?)""")
         private val WORD = Regex("""(?:\b|_)(?:issue|chapter|ch|no|ep)[\s._-]*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
         private val VOLUME = Regex("""(?:\b|_)(?:volume|vol|v)[\s._-]*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
         private val PLAIN = Regex("""(?<![\w.])(\d+(?:\.\d+)?)(?![\w])""")
+        private val ORDER = Regex("""^(\d{1,4})(?:\s*[-.]\s+|\s+)(?=\S)""")
+        private val SITE = Regex("""\S+\.(?:info|com|net|org)\b""", RegexOption.IGNORE_CASE)
+
+        private fun stem(fileName: String) = fileName.replace(EXTENSION, "").replace('_', ' ').trim()
+        private fun find(core: String) = HASH.find(core) ?: WORD.find(core) ?: PLAIN.findAll(core).lastOrNull() ?: VOLUME.find(core)
+        private fun format(raw: String) = "#" + raw.substringBefore('.').trimStart('0').ifEmpty { "0" }.let { if ('.' in raw) it else it.padStart(2, '0') } + if ('.' in raw) "." + raw.substringAfter('.') else ""
 
         fun parse(fileName: String, title: String): IssueName {
-            val stem = fileName.replace(Regex("""\.cbz$""", RegexOption.IGNORE_CASE), "").replace('_', ' ').trim()
+            val stem = stem(fileName)
             var core = stem.replace(BRACKETS, " ").trim()
             // "Title 2099 004": numbers that belong to the title are not issue numbers.
             if (core.startsWith(title, ignoreCase = true)) core = core.drop(title.length)
-            val found = HASH.find(core) ?: WORD.find(core) ?: PLAIN.findAll(core).lastOrNull() ?: VOLUME.find(core)
-            val raw = found?.groupValues?.get(1) ?: return IssueName(stem, null)
-            val whole = raw.substringBefore('.').trimStart('0').ifEmpty { "0" }.padStart(2, '0')
-            return IssueName(stem, "#$whole" + if ('.' in raw) "." + raw.substringAfter('.') else "")
+            return IssueName(stem, find(core)?.groupValues?.get(1)?.let(::format))
         }
 
-        /** The title a loose file belongs to: "Saga 012 (2013).cbz" → "Saga". */
-        fun series(fileName: String): String {
-            val core = fileName.replace(Regex("""\.cbz$""", RegexOption.IGNORE_CASE), "").replace('_', ' ').replace(BRACKETS, " ")
-            val cut = listOfNotNull(HASH.find(core), WORD.find(core), VOLUME.find(core), PLAIN.findAll(core).lastOrNull()).minOfOrNull { it.range.first } ?: core.length
-            return core.take(cut).trim(' ', '-', ',', '.').replace(Regex("\\s+"), " ").ifEmpty { core.trim() }
+        /** The series a file belongs to: "Saga 012 (2013).cbz" → "Saga". */
+        fun series(fileName: String): String = split(stem(fileName)).first
+
+        /** Series, number, and anything that follows, such as "A story". */
+        private fun split(stem: String): Triple<String, String?, String> {
+            val core = stem.replace(BRACKETS, " ").replace(SITE, " "); val found = find(core)
+            val cut = listOfNotNull(found, HASH.find(core), WORD.find(core), VOLUME.find(core)).minOfOrNull { it.range.first } ?: core.length
+            fun tidy(s: String) = s.replace(Regex("\\s+"), " ").trim(' ', '-', ',', '.')
+            return Triple(tidy(core.take(cut)).ifEmpty { tidy(core) }, found?.groupValues?.get(1)?.let(::format), if (found == null) "" else tidy(core.substring(found.range.last + 1)))
+        }
+
+        /** True when the files are numbered in reading order in front of their names: "036 Old Man Logan 001". */
+        fun isReadingList(fileNames: List<String>): Boolean = fileNames.size >= 3 && fileNames.count { n ->
+            val s = stem(n).replace(BRACKETS, " ").trim(); ORDER.find(s)?.let { m -> s.drop(m.value.length).any(Char::isLetter) } == true
+        } >= fileNames.size * .8
+
+        /**
+         * Names every file of one title together. A run of a single series reads "Issue #08";
+         * a story arc across many series reads "Old Man Logan #01", without its place in the list.
+         */
+        fun all(fileNames: List<String>, title: String): List<IssueName> {
+            val listed = isReadingList(fileNames)
+            val parts = fileNames.map { n -> split(stem(n).let { if (listed) it.replace(ORDER, "") else it }) }
+            val mixed = parts.mapTo(HashSet()) { it.first.lowercase() }.size > 1 && (listed || parts.groupingBy { it.first.lowercase() }.eachCount().values.max() < fileNames.size * .8)
+            if (!mixed) return fileNames.mapIndexed { i, n -> if (listed) IssueName(stem(n), parts[i].second) else parse(n, title) }
+            return fileNames.mapIndexed { i, n -> val (series, number, rest) = parts[i]; IssueName(stem(n), number, listOfNotNull(series, number, rest.ifEmpty { null }).joinToString(" ")) }
         }
     }
 }

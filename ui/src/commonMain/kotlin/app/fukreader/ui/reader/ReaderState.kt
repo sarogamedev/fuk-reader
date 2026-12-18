@@ -1,5 +1,7 @@
 package app.fukreader.ui.reader
 
+import kotlin.math.exp
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
@@ -29,7 +31,19 @@ import kotlin.math.sin
 class Turn(val front: Int, val under: Int, start: Offset, val grabY: Float) {
     var held by mutableStateOf(start)
     val progress get() = ((1f - held.x) / 2f).coerceIn(0f, 1f)
+    internal var flight: Job? = null
+    internal var landed = false
 }
+
+/**
+ * Calls [step] every frame with the seconds since the last one, until it returns false. A late frame counts as a short one:
+ * when the phone is busy a page slows down for a moment instead of jumping ahead.
+ */
+private suspend fun frames(step: (Float) -> Boolean) {
+    var last = -1L; var on = true
+    while (on) androidx.compose.runtime.withFrameNanos { now -> on = step(if (last < 0) 0f else ((now - last) / 1e9f).coerceIn(0f, LONGEST_STEP)); last = now }
+}
+private const val LONGEST_STEP = .026f
 
 /** Position, page turns and zoom of an open issue. Main thread only. */
 class ReaderState(
@@ -56,9 +70,9 @@ class ReaderState(
     val spread get() = spreads[index]
     fun indexOf(page: Int) = spreads.indexOfFirst { page in it.first..it.last }.coerceAtLeast(0)
 
-    var turn by mutableStateOf<Turn?>(null)
-        private set
-    private var flight: Job? = null
+    /** Pages in the air, in book order. Quick readers have several up at once, so a new turn never has to cut the last one short. */
+    val turns = mutableStateListOf<Turn>()
+    val turning get() = turns.isNotEmpty()
 
     var zoom by mutableFloatStateOf(1f)
         private set
@@ -72,91 +86,124 @@ class ReaderState(
     fun previous() = step(-1)
 
     private fun step(by: Int) {
-        val from = index; val to = from + by
+        val to = index + by
         if (to >= spreads.size) return onEnd()
         if (to < 0) return nudge()
-        go(spreads[to].first, quick = flight?.isActive == true)
+        go(spreads[to].first)
     }
 
     /** Turns to any page. Far jumps still turn a single sheet. */
     fun go(target: Int, quick: Boolean = false) {
         val from = index; val to = indexOf(target.coerceIn(0, count - 1))
         if (from == to) return
-        settle(); resetZoom(animate = false)
-        arrive(spreads[to].first, to > from)
-        if (style == TurnStyle.VERTICAL) return
-        val ahead = to > from
-        val t = Turn(minOf(from, to), maxOf(from, to), Offset(if (ahead) 1f else -1f, .86f), .86f)
-        turn = t
-        flight = scope.launch {
-            val clock = Animatable(0f)
-            clock.animateTo(1f, tween(if (reduceMotion) 160 else if (quick) 260 else 620, easing = Motion.page)) {
-                val x = if (ahead) lerp(1f, -1f, value) else lerp(-1f, 1f, value)
-                // The corner rises as it travels, so the paper folds on a diagonal and straightens as it lands.
-                val lift = .24f * sin(value * PI.toFloat())
-                t.held = Offset(x, .86f - lift)
+        resetZoom(animate = false)
+        val ahead = to > from; val page = spreads[to].first
+        if (style == TurnStyle.VERTICAL) { settle(); return arrive(page, ahead) }
+        val hurried = turning
+        val t = sheet(minOf(from, to), maxOf(from, to), Offset(if (ahead) 1f else -1f, REST_Y))
+        arrive(page, ahead)
+        if (abs(t.held.x) < 1f) glide(t, ahead) else flip(t, ahead, if (reduceMotion) 160 else if (quick) 380 else if (hurried) 480 else 620)
+    }
+
+    private fun arrive(p: Int, ahead: Boolean) { forward = ahead; if (page != p) { page = p; onPage(spreads[indexOf(p)].last) } }
+
+    /** The sheet between two spreads: the one already in the air, or a new one. */
+    private fun sheet(front: Int, under: Int, start: Offset): Turn {
+        turns.firstOrNull { it.front == front && it.under == under }?.let { it.flight?.cancel(); it.landed = false; return it }
+        val follows = turning && turns.last().under == front; val precedes = turning && turns.first().front == under
+        if (!follows && !precedes) settle()
+        while (turns.size >= MOST_IN_AIR) (if (follows) turns.first() else turns.last()).let { it.flight?.cancel(); turns -= it }
+        return Turn(front, under, start, start.y).also { if (precedes) turns.add(0, it) else turns += it }
+    }
+
+    /** Ends every turn at once. Only for jumps to somewhere unrelated. */
+    private fun settle() { turns.forEach { it.flight?.cancel() }; turns.clear(); holding = null }
+
+    /** Takes pages that lie flat out of the air, outermost first, so none disappears from under another. */
+    private fun land(t: Turn) {
+        t.landed = true
+        while (turning && turns.first().let { it.landed && it.held.x < 0 }) turns.removeAt(0)
+        while (turning && turns.last().let { it.landed && it.held.x >= 0 }) turns.removeAt(turns.lastIndex)
+    }
+
+    /** A page turned by itself. The corner rises as it travels, so the paper folds on a diagonal and straightens as it lands. */
+    private fun flip(t: Turn, ahead: Boolean, ms: Int) {
+        t.flight = scope.launch {
+            var at = 0f
+            frames { dt ->
+                at = (at + dt * 1000 / ms).coerceAtMost(1f); val v = Motion.page.transform(at)
+                t.held = Offset(if (ahead) lerp(1f, -1f, v) else lerp(-1f, 1f, v), REST_Y - .24f * sin(v * PI.toFloat()))
+                at < 1f
             }
             land(t)
         }
     }
 
-    private fun arrive(p: Int, ahead: Boolean) { forward = ahead; if (page != p) { page = p; onPage(spreads[indexOf(p)].last) } }
-
-    /** Ends the current turn at once, in whichever direction was already decided. */
-    private fun settle() { flight?.cancel(); flight = null; turn = null }
-
-    private fun land(t: Turn) { if (turn === t) turn = null }
-
-    private suspend fun fly(t: Turn, to: Offset, spec: androidx.compose.animation.core.AnimationSpec<Offset>, velocity: Offset = Offset.Zero) {
-        Animatable(t.held, Offset.VectorConverter).animateTo(to, spec, velocity) { t.held = value }
+    /** Lets a page fall from where it is. Speed carries over, within what paper could do, so even a hard flick can be seen. */
+    private fun glide(t: Turn, ahead: Boolean, speed: Float = 0f) {
+        val to = Offset(if (ahead) -1f else 1f, t.grabY)
+        t.flight = scope.launch { fall(t, to, speed); land(t) }
     }
 
+    private suspend fun fall(t: Turn, to: Offset, speed: Float = 0f) {
+        val w = if (reduceMotion) 30f else 11.4f
+        var d = t.held - to
+        // Never fast enough to overshoot: the page arrives flat.
+        val most = minOf(6f, w * abs(d.x) * .9f); var v = Offset(speed.coerceIn(-most, most), 0f)
+        frames { dt ->
+            val c = v + d * w; val e = exp(-w * dt)
+            d = (d + c * dt) * e; v = (v - c * (w * dt)) * e
+            val on = abs(d.x) > .003f || abs(d.y) > .01f
+            t.held = if (on) to + d else to
+            on
+        }
+    }
+
+    /** The first page lifts a little and falls back: there is nothing before it. */
     private fun nudge() {
-        if (style == TurnStyle.VERTICAL || spreads.size < 2 || reduceMotion) return
-        settle()
-        val t = Turn(0, 1, Offset(1f, .86f), .86f); turn = t
-        flight = scope.launch { fly(t, Offset(.82f, .8f), tween(110)); fly(t, Offset(1f, .86f), spring(.7f, 500f)); land(t) }
+        if (style == TurnStyle.VERTICAL || spreads.size < 2 || reduceMotion || turning) return
+        val t = sheet(0, 1, Offset(1f, REST_Y))
+        t.flight = scope.launch {
+            var at = 0f
+            frames { dt -> at = (at + dt / .13f).coerceAtMost(1f); val k = sin(at * PI.toFloat() / 2); t.held = Offset(1f - .18f * k, REST_Y - .06f * k); at < 1f }
+            fall(t, Offset(1f, REST_Y)); land(t)
+        }
     }
 
     // ---- holding a page ----
 
+    private var holding: Turn? = null
     private var base = Offset.Zero
     private var gain = 1f
+    /** Let go left of this and the page goes over. */
+    private var tipping = 0f
 
     /** Takes hold of a page. Returns false when there is nothing to turn that way. */
     fun grab(ahead: Boolean, y: Float): Boolean {
-        val flying = turn
-        if (flying != null && flight?.isActive == true) { // caught in mid-air
-            flight?.cancel(); base = flying.held; gain = 1.4f
-            return true
-        }
-        val from = index; val to = from + if (ahead) 1 else -1
-        if (to !in spreads.indices) { if (ahead) onEnd(); return false }
-        turn = Turn(minOf(from, to), maxOf(from, to), Offset(if (ahead) 1f else -1f, y), y)
-        base = turn!!.held
-        gain = if (style == TurnStyle.SLIDE) 2f else if (ahead) 1.3f else 2f
+        val front = if (ahead) index else index - 1
+        if (front < 0 || front + 1 > spreads.lastIndex) { if (ahead) onEnd(); return false }
+        val caught = turns.any { it.front == front && it.under == front + 1 } // in mid-air
+        val t = sheet(front, front + 1, Offset(if (ahead) 1f else -1f, y))
+        holding = t; base = t.held
+        gain = if (caught) 1.4f else if (style == TurnStyle.SLIDE || !ahead) 2f else 1.3f
+        tipping = if (caught) 0f else if (ahead) .3f else -.45f
         return true
     }
 
     /** [dx], [dy]: how far the finger has moved, in page widths and heights, in reading direction. */
     fun hold(dx: Float, dy: Float) {
-        val t = turn ?: return
+        val t = holding ?: return
         t.held = Offset((base.x + dx * gain).coerceIn(-1f, 1f), base.y + dy)
     }
 
     /** Lets go at [velocity] page widths per second. A flick decides; otherwise the nearer side wins. */
     fun release(velocity: Float) {
-        val t = turn ?: return
-        val x = t.held.x
-        val ahead = index == t.front
-        val lands = when { velocity < -.7f -> true; velocity > .7f -> false; else -> x < if (ahead) .3f else -.45f }
-        val to = if (lands) t.under else t.front
-        val was = index
+        val t = holding ?: return
+        holding = null
+        val lands = when { velocity < -.7f -> true; velocity > .7f -> false; else -> t.held.x < tipping }
+        val to = if (lands) t.under else t.front; val was = index
         if (to != was) arrive(spreads[to].first, to > was)
-        flight = scope.launch {
-            fly(t, Offset(if (lands) -1f else 1f, t.grabY), spring(1f, if (reduceMotion) 900f else 130f, Offset(.004f, .01f)), Offset(velocity.coerceIn(-9f, 9f) * gain, 0f))
-            land(t)
-        }
+        glide(t, lands, velocity * gain)
     }
 
     // ---- zoom ----
@@ -198,8 +245,9 @@ class ReaderState(
         zooming = scope.launch { Animatable(0f).animateTo(1f, spring(.9f, 380f)) { zoom = lerp(z0, z, value); pan = p0 + (p - p0) * value } }
     }
 
-    /** Space kept free around the pages: left and right, top, bottom. */
-    var margin by mutableStateOf(StageMargin())
+    /** Space kept free around the pages: left and right, top, bottom. Asked for while drawing, so bars can slide without a new layout. */
+    var marginNow by mutableStateOf({ StageMargin() })
+    val margin get() = marginNow()
     /** The space pages are decoded for. Follows [stage] and [margin] once they stop changing. */
     var settled by mutableStateOf(Size.Zero)
     val layout get() = StageLayout(stage, margin, two, fit)
@@ -224,8 +272,8 @@ class ReaderState(
         val s = spreads; val i = index
         loader.focus(spread.first, spread.pages.size, forward)
         if (settled.width <= 0 || style == TurnStyle.VERTICAL) return
-        val order = if (forward) listOf(0, 1, 2, -1) else listOf(0, -1, -2, 1)
-        val near = order.mapNotNull { s.getOrNull(i + it) } + listOfNotNull(turn?.front, turn?.under).map { s[it] }
+        val order = if (forward) listOf(0, 1, 2, 3, -1) else listOf(0, -1, -2, -3, 1)
+        val near = order.mapNotNull { s.getOrNull(i + it) } + turns.flatMap { listOf(it.front, it.under) }.mapNotNull { s.getOrNull(it) }
         val w = settled.width; val h = settled.height
         textures.keep(near.flatMap { it.pages }.distinct()) { a ->
             val width = if (two && a <= 1.15f) w / 2 else w
@@ -238,6 +286,6 @@ class ReaderState(
 
     fun showPage(p: Int) { if (p != page) { settle(); arrive(spreads[indexOf(p)].first, p > page) } }
 
-    private companion object { const val MAX_ZOOM = 6f }
+    private companion object { const val MAX_ZOOM = 6f; const val MOST_IN_AIR = 4; const val REST_Y = .86f }
 }
 

@@ -16,9 +16,17 @@ desktopApp/  Window, shortcuts, file opening, packaging, Perf.kt
 devtools/    Simulated Google Drive, sample comics, icons
 ```
 
+## .cbz and .cbr
+
+A `.cbz` lists its pages at the end of the file, so one request finds them all. A `.cbr` has no such list: `RarIndex` hops from header to header instead. Pages can still be fetched one by one, because `extract` puts the archive's opening bytes in front of a single page and unpacks that. "Solid" archives can't be split and are unpacked whole. The page list is kept on disk, and the next issue's is prepared in advance.
+
+## Comics on the device
+
+`LibraryStore.putFolder` mirrors a folder: new files appear, missing ones go. Removing something hides its id, so the next look through the folder doesn't bring it back; adding the folder again does. `IssueName.all` names a title's files together, which is how a story arc across many series gets "Old Man Logan #01" instead of 241 times "Issue #01".
+
 ## From tap to page
 
-1. `ComicArchive.open` reads the last 64 KB of the file, which lists every page and where it is.
+1. `ComicArchive.open` finds every page and where it is: for a `.cbz`, from the last 64 KB of the file.
 2. `PageLoader.focus` is told where the reader is. It fetches the visible page first, alone, then the next 4 and the previous 1, then further ahead when idle. Neighbouring pages share one request. Pages left behind are cancelled.
 3. `RequestGate` allows 4 requests at once and starts nothing else while a visible page is loading.
 4. `PageTextures` decodes pages at the size they are shown, off the main thread. `PageStage` puts each on the GPU before its turn.
@@ -27,9 +35,21 @@ devtools/    Simulated Google Drive, sample comics, icons
 
 `Curl.kt` holds one shader for both platforms (SkSL on the Mac, AGSL on Android 13+). `curlPose` turns "held here, now there" into a fold line and a roll radius, and keeps the paper attached to the spine. The shader then decides, per pixel, whether you see the sheet's back, its rising front, or the page below. `Turn.held` is the only state, which is why a page can be caught in mid-air.
 
+`ReaderState.turns` holds every sheet in the air, in book order. A new turn joins the others instead of cutting them short, and a page that is turned back before it lands just changes direction. Two things keep a page from ever jumping: `frames` counts a late frame as a short one, and `fall` limits how fast a flick can throw a page.
+
 ## Rules worth keeping
 
 - **Screens:** the reader must not observe the library. Saving your position changes the library after every turn.
+- **The main thread only draws.** Unpacking, decoding and shrinking pictures belongs on `Platform.quiet` (low priority on Android) or `Dispatchers.Default`. `Comics.cover` switches by itself.
+- **Moving bars** are read while drawing (`ReaderState.marginNow`), never while composing. Springs swing past their target, so clamp anything that can't be negative.
+- **Lists:** pass `row = true` to `Cover` for small ones. Covers that fly between screens use `Modifier.hero`, not Compose's shared elements, which measure every row twice.
+- **Files** stay open while they are in use. Opening one through Android's document provider is slow.
 - **Text** goes through `Label` and `Display`, which share one layout cache.
 - **Database writes** go through `LibraryStore.tx`, one at a time.
 - **Positions:** each device writes only its own file in Drive. The newest entry per issue wins.
+
+## Smooth on Android
+
+Android compiles an app ahead of time only if it finds a profile of what to compile. `androidApp/src/main/baseline-prof.txt` lists everything, and the `installProfile` task in `androidApp/build.gradle.kts` also puts it at `assets/art-profile/`, where recent versions of Android look while installing a file. Check it with `adb shell cmd package art dump saro.app.fukreader`: it should say `speed-profile`, not `verify`.
+
+Settings → Speed test scrolls and turns pages by itself and reports late frames. Run it on a real phone after touching the reader or a list.

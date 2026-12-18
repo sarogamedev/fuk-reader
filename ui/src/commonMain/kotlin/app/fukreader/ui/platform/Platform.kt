@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 /** True on computers: pointer hover, keyboard hints, "this Mac". */
 expect val isDesktop: Boolean
 
-expect fun decodeBitmap(bytes: ByteArray): ImageBitmap
+/** Decodes a picture, no wider than [width] if given. Ask for [pixels] to be able to read its colours. Call off the main thread. */
+expect fun decodeBitmap(bytes: ByteArray, width: Int = 0, pixels: Boolean = false): ImageBitmap
 /** Encodes as JPEG, at most [width] px wide. */
 expect fun shrinkImage(bytes: ByteArray, width: Int): ByteArray

@@ -1,5 +1,6 @@
 package app.fukreader.ui.settings
 
+import app.fukreader.ui.app.SpeedReport
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,19 @@ fun SettingsScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) = Column
         Setting("Cache") { Segments(listOf(1L, 2L, 5L, 10L), model.cacheLimit / (1024 * Engine.MB), { "$it GB" }, { gb -> model.act { model.engine.setCacheLimit(gb * 1024 * Engine.MB); again++ } }, Modifier.widthIn(max = 250.dp)) }
         Note("${formatBytes(used)} used. Pages you have read stay here so they open at once; the oldest make room by themselves. Downloads are kept separately.")
         FilledButton("Clear cache", { model.act { model.engine.clearCache(); again++ } }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600, enabled = used > 0)
+    }
+    val hidden by remember { model.engine.store.hiddenCount }.collectAsState(0)
+    Group("ON ${model.host.deviceName.uppercase()}") {
+        Note("Add folders or single files. Folders are checked for new issues each time the app opens.")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledButton("Add comics", { model.adding = true }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600)
+            if (hidden > 0) FilledButton("Bring back $hidden removed", { model.act { model.engine.store.restoreHidden() } }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600)
+        }
+    }
+    Group("SPEED TEST") {
+        Note("Scrolls your shelf and turns pages by itself for about half a minute, then shows how smoothly it went. Your reading positions stay as they are.")
+        FilledButton(if (model.report == null) "Run speed test" else "Run again", { model.report = null; model.testing = true }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600, enabled = model.library.titles.isNotEmpty())
+        SpeedReport(model)
     }
     Group("GOOGLE DRIVE") {
         if (model.signedIn) {

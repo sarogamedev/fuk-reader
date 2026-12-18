@@ -1,5 +1,13 @@
 package app.fukreader.ui.library
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,26 +50,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Decoded covers for the screens in use, plus a colour taken from each title's art. Main thread only. */
-class CoverImages(private val engine: Engine, @Suppress("unused") private val scope: CoroutineScope) {
-    private val recent = LinkedHashMap<String, ImageBitmap>()
+class CoverImages(private val engine: Engine) {
+    private class Shelf(val keep: Int) {
+        private val recent = LinkedHashMap<String, ImageBitmap>()
+        operator fun get(key: String) = recent.remove(key)?.also { recent[key] = it }
+        operator fun set(key: String, image: ImageBitmap) { recent[key] = image; if (recent.size > keep) recent.remove(recent.keys.first()) }
+    }
+    /** Rows of a list need a fraction of the pixels that the shelf does. */
+    private val small = Shelf(180); private val large = Shelf(48)
     private val decoding = Dispatchers.Default.limitedParallelism(2)
     private val tints = mutableStateMapOf<String, Color>()
 
-    fun peek(issue: Issue): ImageBitmap? = recent.remove(issue.cacheKey)?.also { recent[issue.cacheKey] = it }
+    fun peek(issue: Issue, row: Boolean = false): ImageBitmap? = (if (row) small else large)[issue.cacheKey]
+    /** Whatever is at hand, for a cover in flight. */
+    fun any(issue: Issue) = peek(issue) ?: peek(issue, true)
     fun tint(issue: Issue): Color = tints[issue.titleId] ?: Ink.title(issue.titleId)
-
     fun hasTint(issue: Issue) = issue.titleId in tints
 
-    suspend fun load(issue: Issue, tinted: Boolean): ImageBitmap {
-        val image = peek(issue) ?: run {
-            val bytes = engine.comics.cover(issue)
-            withContext(decoding) { decodeBitmap(bytes) }.also { recent[issue.cacheKey] = it; if (recent.size > KEEP) recent.remove(recent.keys.first()) }
-        }
-        if (tinted && issue.titleId !in tints) withContext(decoding) { vivid(image) }?.let { tints[issue.titleId] = it }
+    suspend fun load(issue: Issue, tinted: Boolean, row: Boolean = false): ImageBitmap {
+        val known = peek(issue, row); val colour = tinted && issue.titleId !in tints
+        if (known != null && !colour) return known
+        val bytes = engine.comics.cover(issue)
+        val image = known ?: withContext(decoding) { decodeBitmap(bytes, if (row) ROW else 0) }.also { (if (row) small else large)[issue.cacheKey] = it }
+        if (colour) withContext(decoding) { vivid(decodeBitmap(bytes, 60, pixels = true)) }?.let { tints[issue.titleId] = it }
         return image
     }
 
-    private companion object { const val KEEP = 72 }
+    private companion object { const val ROW = 180 }
 }
 
 /** The strongest colour in a cover, light enough to carry dark text. Null for black-and-white art. */
@@ -81,20 +96,33 @@ internal fun vivid(image: ImageBitmap): Color? {
     return out
 }
 
-/** A cover. Until the art arrives it is the design's halftone block with the title on it. */
+/** A cover. Until the art arrives it is the design's halftone block with the title on it. [row] marks the small ones in lists. */
 @Composable
-fun Cover(covers: CoverImages, issue: Issue, modifier: Modifier = Modifier, corner: Dp = 6.dp, text: String? = null, textSize: Int = 13, pad: Dp = 7.dp, dim: Float = 1f, tinted: Boolean = false) {
-    var image by remember(issue.cacheKey) { mutableStateOf(covers.peek(issue)) }
+fun Cover(covers: CoverImages, issue: Issue, modifier: Modifier = Modifier, corner: Dp = 6.dp, text: String? = null, textSize: Int = 13, pad: Dp = 7.dp, dim: Float = 1f, tinted: Boolean = false, row: Boolean = false) {
+    var image by remember(issue.cacheKey) { mutableStateOf(covers.peek(issue, row) ?: covers.peek(issue, !row)) }
     val shown = remember(issue.cacheKey) { if (image != null) null else Animatable(0f) } // already decoded: nothing to animate
-    if (shown != null || (tinted && !covers.hasTint(issue))) LaunchedEffect(issue.cacheKey) {
+    var blank by remember(issue.cacheKey) { mutableStateOf(shown != null) }
+    if (blank || covers.peek(issue, row) == null || (tinted && !covers.hasTint(issue))) LaunchedEffect(issue.cacheKey) {
         if (image == null) delay(60) // rows that only fly past don't start a request
-        image = try { covers.load(issue, tinted) } catch (e: CancellationException) { throw e } catch (_: Exception) { image }
-        shown?.animateTo(1f, Motion.fade(280))
+        image = try { covers.load(issue, tinted, row) } catch (e: CancellationException) { throw e } catch (_: Exception) { image }
+        if (image != null) { shown?.animateTo(1f, Motion.fade(280)); blank = false }
     }
-    Box((if (dim < 1f) modifier.graphicsLayer { alpha = dim } else modifier).clip(RoundedCornerShape(corner)).background(covers.tint(issue)).halftone()) {
-        if (text != null && shown != null && shown.value < 1f) Display(text, textSize, Ink.Background, Modifier.align(Alignment.BottomStart).padding(pad), lineHeight = .95f)
-        image?.let { Image(it, null, if (shown == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }, contentScale = ContentScale.Crop) }
+    // Drawn in one go: no layers or child nodes to pay for in a long list.
+    Box(modifier.clip(remember(corner) { RoundedCornerShape(corner) }).drawBehind {
+        val a = shown?.value ?: 1f; val art = image
+        if (art == null || a < 1f) { drawRect(covers.tint(issue), alpha = dim); halftone(alpha = dim) }
+        if (art != null) drawCropped(art, Rect(Offset.Zero, size), a * dim)
+    }) {
+        if (text != null && blank) Display(text, textSize, Ink.Background, Modifier.align(Alignment.BottomStart).padding(pad).graphicsLayer { alpha = 1f - (shown?.value ?: 1f) }, lineHeight = .95f)
     }
+}
+
+/** Fills [to] with the middle of [image]. */
+fun DrawScope.drawCropped(image: ImageBitmap, to: Rect, alpha: Float = 1f) {
+    if (to.width < 1f || to.height < 1f) return
+    val k = maxOf(to.width / image.width, to.height / image.height)
+    val w = (to.width / k).roundToInt().coerceIn(1, image.width); val h = (to.height / k).roundToInt().coerceIn(1, image.height)
+    drawImage(image, IntOffset((image.width - w) / 2, (image.height - h) / 2), IntSize(w, h), IntOffset(to.left.roundToInt(), to.top.roundToInt()), IntSize(to.width.roundToInt(), to.height.roundToInt()), alpha.coerceIn(0f, 1f), filterQuality = FilterQuality.Low)
 }
 
 /** "Neon Saints" → "NEON\nSAINTS", as the covers on the canvas are set. */

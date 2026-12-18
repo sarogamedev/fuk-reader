@@ -114,7 +114,7 @@ private class Browser(private val model: AppModel, private val scope: CoroutineS
 fun FolderScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) {
     val scope = rememberCoroutineScope(); val b = remember { Browser(model, scope) }
     var user by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { b.load(); runCatching { user = model.engine.drive.user().displayName } }
+    LaunchedEffect(Unit) { model.engine.driveSync.root()?.excluded?.forEach { b.chosen[it] = false }; b.load(); runCatching { user = model.engine.drive.user().displayName } }
     Box(Modifier.fillMaxSize().background(Ink.Background), Alignment.Center) {
         Column(
             Modifier.fillMaxHeight().widthIn(max = if (wide) 620.dp else 600.dp).padding(start = 20.dp, end = 20.dp, top = top + if (wide) 40.dp else 12.dp, bottom = bottom + if (wide) 32.dp else 12.dp), Arrangement.spacedBy(14.dp),
@@ -127,7 +127,7 @@ fun FolderScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Label("STEP 2 OF 2", 12, 700, Ink.Accent, tracking = 1.5f); Display("Where do your comics live?", 30)
-                Label("Open the folder that holds your titles. Each subfolder becomes a title. Each .cbz inside it becomes an issue.", 14, color = Ink.Body, lineHeight = 1.5f)
+                Label("Open the folder that holds your titles. Each subfolder becomes a title. Each .cbz or .cbr inside it becomes an issue.", 14, color = Ink.Body, lineHeight = 1.5f)
             }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 val scroll = rememberScrollState(); LaunchedEffect(b.path.size, scroll.maxValue) { scroll.animateScrollTo(scroll.maxValue) }
@@ -158,8 +158,8 @@ private fun FolderList(b: Browser) {
     when {
         b.error != null -> Message(b.error!!, "Try again") { b.load() }
         folders == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { app.fukreader.ui.library.SpinningDrive(true, 34.dp) }
-        folders.isEmpty() && b.loose.comics > 0 -> Message("${plural(b.loose.comics, ".cbz file")} right here, and no subfolders. They will become one title.", null) { }
-        folders.isEmpty() -> Message("There are no folders or .cbz files in here.", null) { }
+        folders.isEmpty() && b.loose.comics > 0 -> Message("${plural(b.loose.comics, "comic")} right here, and no subfolders. They will become one title.", null) { }
+        folders.isEmpty() -> Message("There are no folders or comics in here.", null) { }
         else -> LazyColumn(Modifier.clip(RoundedCornerShape(16.dp)).background(Ink.Surface)) {
             itemsIndexed(folders, key = { _, f -> f.id }) { i, f ->
                 val s = b.stats[f.id]; val on = b.isOn(f)
@@ -169,7 +169,7 @@ private fun FolderList(b: Browser) {
                             Box(Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)).background(Ink.Titles[listOf(0, 2, 3, 1, 4, 5)[i % 6]]), Alignment.Center) { Icon(Glyphs.Folder, 18.dp, Ink.Background) }
                             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                                 Label(f.name, 15, 600, maxLines = 1)
-                                Label(if (s == null || (s.comics == 0 && b.counting)) "Looking inside…" else if (s.comics == 0) "No comics inside" else "${plural(s.comics, ".cbz file")} · ${formatBytes(s.bytes)}", 12, color = Ink.Muted, tabular = true)
+                                Label(if (s == null || (s.comics == 0 && b.counting)) "Looking inside…" else if (s.comics == 0) "No comics inside" else "${plural(s.comics, "comic")} · ${formatBytes(s.bytes)}", 12, color = Ink.Muted, tabular = true)
                             }
                             Icon(Glyphs.Chevron, 14.dp, Ink.Faint)
                         }
@@ -191,7 +191,7 @@ private fun Message(text: String, action: String?, onClick: () -> Unit) = Column
 private fun Found(b: Browser) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.Surface).padding(14.dp), Arrangement.spacedBy(10.dp)) {
     val t = b.total; val still = LocalReduceMotion.current
     val n by androidx.compose.animation.core.animateIntAsState(t.comics, androidx.compose.animation.core.tween(if (still) 0 else 420))
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Label("Found ${plural(n, ".cbz file")}", 13, 600, tabular = true); Label(formatBytes(t.bytes), 13, color = Ink.Muted, tabular = true) }
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Label("Found ${plural(n, "comic")}", 13, 600, tabular = true); Label(formatBytes(t.bytes), 13, color = Ink.Muted, tabular = true) }
     val sweep = remember { Animatable(0f) }
     LaunchedEffect(b.counting) { if (b.counting && !still) while (isActive) { sweep.snapTo(0f); sweep.animateTo(1f, androidx.compose.animation.core.tween(1000)) } else sweep.snapTo(1f) }
     Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).drawBehind {

@@ -29,7 +29,7 @@ object Motion {
     /** Panels and bars. */
     fun <T> smooth(): FiniteAnimationSpec<T> = spring(dampingRatio = .92f, stiffness = 320f)
     /** Covers flying between screens. */
-    val hero: FiniteAnimationSpec<Rect> = spring(dampingRatio = .84f, stiffness = 260f, visibilityThreshold = Rect.VisibilityThreshold)
+    val hero: FiniteAnimationSpec<Float> = spring(dampingRatio = .86f, stiffness = 330f, visibilityThreshold = .002f)
     /** NEW badges landing. */
     fun <T> stamp(): FiniteAnimationSpec<T> = spring(dampingRatio = .48f, stiffness = 620f)
     /** Covers fanning in. */

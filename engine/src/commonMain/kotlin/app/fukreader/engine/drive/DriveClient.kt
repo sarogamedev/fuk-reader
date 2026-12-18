@@ -40,7 +40,7 @@ data class DriveFile(
     val parents: List<String> = emptyList(), val modifiedTime: String? = null, val createdTime: String? = null, val trashed: Boolean = false,
 ) {
     val isFolder get() = mimeType == FOLDER_TYPE
-    val isComic get() = !isFolder && name.endsWith(".cbz", ignoreCase = true)
+    val isComic get() = !isFolder && app.fukreader.engine.archive.isComicFile(name)
     companion object { const val FOLDER_TYPE = "application/vnd.google-apps.folder" }
 }
 

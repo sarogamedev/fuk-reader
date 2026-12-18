@@ -17,17 +17,43 @@ data class PageEntry(
     val span: Long get() = end - offset
 }
 
-/** The readable pages of a .cbz, in reading order. Small enough to cache as JSON. */
+/** The readable pages of a .cbz or .cbr, in reading order. Small enough to cache as JSON. */
 @Serializable
-data class ComicArchive(val pages: List<PageEntry>) {
+data class ComicArchive(
+    val pages: List<PageEntry>,
+    /** For .cbr: the archive's opening bytes in hex, needed to unpack a page by itself. */
+    val prefix: String = "",
+    /** Pages can only be unpacked in order, all together. Rare. */
+    val solid: Boolean = false,
+) {
+    /** Turns the raw bytes of an entry (its header included) into image bytes. */
+    fun extract(entry: PageEntry, raw: ByteArray): ByteArray {
+        if (entry.method != RarIndex.RAR) return unzip(entry, raw)
+        val head = ByteArray(prefix.length / 2) { prefix.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        val data = unrar(head + raw, entry.size.toInt()) ?: throw CorruptArchive("Damaged page ${entry.name}")
+        if (data.size.toLong() != entry.size) throw CorruptArchive("Damaged page ${entry.name}")
+        return data
+    }
+
     companion object {
-        private val IMAGES = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
         // Central directories run about 70 bytes a page, so one tail read nearly always has it all.
         private const val TAIL = 64L * 1024
 
         /** Reads only the index at the end of the file. Usually a single request. */
-        suspend fun open(source: ByteSource, priority: Priority): ComicArchive {
+        suspend fun open(source: ByteSource, priority: Priority, name: String = ""): ComicArchive {
             if (source.size < 22) throw CorruptArchive("Not a comic archive")
+            // Extensions are often wrong, so the content decides; the name only says which end to look at first.
+            if (name.endsWith(".cbr", true)) return if (isRar(source, priority)) RarIndex(source, priority).read() else openZip(source, priority)
+            return try { openZip(source, priority) } catch (e: CorruptArchive) { if (isRar(source, priority)) RarIndex(source, priority).read() else throw e }
+        }
+
+        /** Just the first picture, when reading the whole index would cost many requests. Null if it wouldn't. */
+        suspend fun firstOf(source: ByteSource, priority: Priority, name: String): ComicArchive? =
+            if (name.endsWith(".cbr", true) && isRar(source, priority)) RarIndex(source, priority).read(firstOnly = true) else null
+
+        private suspend fun isRar(source: ByteSource, priority: Priority) = RarIndex.matches(source.read(0, 8, priority))
+
+        private suspend fun openZip(source: ByteSource, priority: Priority): ComicArchive {
             val tailStart = maxOf(0, source.size - TAIL)
             var tail = source.read(tailStart, source.size - tailStart, priority)
             var eocd = findEnd(tail)
@@ -100,12 +126,6 @@ data class ComicArchive(val pages: List<PageEntry>) {
             return ComicArchive(pages)
         }
 
-        private fun isPage(path: String): Boolean {
-            val name = path.substringAfterLast('/')
-            return !name.startsWith('.') && !path.startsWith("__MACOSX/") && "/__MACOSX/" !in path &&
-                name.substringAfterLast('.', "").lowercase() in IMAGES
-        }
-
         private fun findEnd(b: ByteArray): Int {
             var i = b.size - 22
             while (i >= 0) {
@@ -115,8 +135,7 @@ data class ComicArchive(val pages: List<PageEntry>) {
             return -1
         }
 
-        /** Turns the raw bytes of an entry (local header included) into image bytes. */
-        fun extract(entry: PageEntry, raw: ByteArray): ByteArray {
+        private fun unzip(entry: PageEntry, raw: ByteArray): ByteArray {
             if (raw.size < 30 || raw.u32(0) != 0x04034b50L) throw CorruptArchive("Damaged page ${entry.name}")
             val start = 30 + raw.u16(26) + raw.u16(28)
             val end = start + entry.compressedSize
@@ -134,9 +153,24 @@ data class ComicArchive(val pages: List<PageEntry>) {
     }
 }
 
+private val IMAGES = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
+
+internal fun isPage(path: String): Boolean {
+    val name = path.substringAfterLast('/')
+    return !name.startsWith('.') && !path.startsWith("__MACOSX/") && "/__MACOSX/" !in path && name.substringAfterLast('.', "").lowercase() in IMAGES
+}
+
+/** Files the app can read. */
+fun isComicFile(name: String) = !name.startsWith(".") && (name.endsWith(".cbz", true) || name.endsWith(".cbr", true))
+
+/** Unpacks the only file in a RAR archive held in memory. */
+internal expect fun unrar(archive: ByteArray, size: Int): ByteArray?
+/** Unpacks every file of an archive in order. Only needed for solid ones. */
+internal expect fun unrarAll(archive: ByteArray, page: (name: String, data: ByteArray) -> Unit)
 internal expect fun inflate(src: ByteArray, offset: Int, length: Int, size: Int): ByteArray
 internal expect fun crc32(data: ByteArray): Long
 
-private fun ByteArray.u16(i: Int) = (this[i].toInt() and 255) or ((this[i + 1].toInt() and 255) shl 8)
-private fun ByteArray.u32(i: Int) = u16(i).toLong() or (u16(i + 2).toLong() shl 16)
+internal fun ByteArray.u8(i: Int) = this[i].toInt() and 255
+internal fun ByteArray.u16(i: Int) = (this[i].toInt() and 255) or ((this[i + 1].toInt() and 255) shl 8)
+internal fun ByteArray.u32(i: Int) = u16(i).toLong() or (u16(i + 2).toLong() shl 16)
 private fun ByteArray.u64(i: Int) = u32(i) or (u32(i + 4) shl 32)

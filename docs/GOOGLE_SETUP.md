@@ -40,7 +40,7 @@ Use the **same project**, so both devices share the hidden file with your readin
    /opt/homebrew/opt/openjdk@17/bin/keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA1
    ```
 
-2. Create another client. Application type: **Android**, package name `app.fukreader`, and paste the SHA-1 fingerprint.
+2. Create another client. Application type: **Android**, package name `saro.app.fukreader`, and paste the SHA-1 fingerprint.
 
 There is nothing to copy into the app: Google recognises it by its package name and key. It can take a few minutes to start working.
 

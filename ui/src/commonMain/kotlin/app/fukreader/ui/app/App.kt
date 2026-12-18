@@ -1,9 +1,14 @@
 package app.fukreader.ui.app
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -22,12 +27,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -59,19 +62,17 @@ import kotlinx.coroutines.delay
 private val SIDEBAR = 240.dp
 private val TABS = 66.dp
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun App(model: AppModel) {
-    CompositionLocalProvider(LocalFonts provides rememberFonts(), LocalReduceMotion provides systemReducesMotion()) {
+    CompositionLocalProvider(LocalFonts provides rememberFonts(), LocalReduceMotion provides systemReducesMotion(), LocalHeroes provides model.heroes) {
         val still = LocalReduceMotion.current
         SystemBack(model.canGoBack) { model.back() }
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink.Background)) {
-            val wide = maxWidth >= 840.dp; val inset = WindowInsets.safeDrawing.asPaddingValues()
-            val top = inset.calculateTopPadding(); val bottom = inset.calculateBottomPadding()
-            val screen = model.screen ?: return@BoxWithConstraints
+            val wide = maxWidth >= 840.dp; val screen = model.screen ?: return@BoxWithConstraints Splash(model, wide)
+            val (top, bottom) = steadyInsets(maxWidth, screen is Screen.Reader)
             val framed = screen !is Screen.Reader && screen != Screen.Connect && screen != Screen.Folders
             val saved = rememberSaveableStateHolder()
-            SharedTransitionLayout {
+            Box(Modifier.fillMaxSize()) {
                 AnimatedContent(screen, Modifier.fillMaxSize(), contentKey = { if (it is Screen.Home) "home" else it }, transitionSpec = {
                     val deeper = depth(targetState) > depth(initialState)
                     when {
@@ -81,7 +82,7 @@ fun App(model: AppModel) {
                         else -> (fadeIn(tween(220, 70)) + slideInVertically(Motion.smooth()) { if (deeper) it / 14 else -it / 22 }) togetherWith fadeOut(tween(90))
                     }.using(SizeTransform(clip = false))
                 }) { s ->
-                    CompositionLocalProvider(LocalShared provides Shared(this@SharedTransitionLayout, this@AnimatedContent)) {
+                    CompositionLocalProvider(LocalArrival provides this@AnimatedContent) {
                         saved.SaveableStateProvider(if (s is Screen.Home) "home" else s.toString()) {
                             val frame = Modifier.fillMaxSize().padding(start = if (wide) SIDEBAR else 0.dp); val low = if (wide) bottom else bottom + TABS
                             when (s) {
@@ -98,11 +99,34 @@ fun App(model: AppModel) {
                     }
                 }
                 AnimatedVisibility(wide && framed, Modifier.align(Alignment.CenterStart), if (still) fadeIn() else slideInHorizontally(Motion.smooth()) { -it }, if (still) fadeOut() else slideOutHorizontally(Motion.smooth()) { -it }) { Sidebar(model) }
-                AnimatedVisibility(!wide && framed && screen !is Screen.Series, Modifier.align(Alignment.BottomCenter), if (still) fadeIn() else slideInVertically(Motion.smooth()) { it }, if (still) fadeOut() else slideOutVertically(Motion.smooth()) { it }) { TabBar(model, screen, bottom) }
+                AnimatedVisibility(!wide && framed && screen !is Screen.Series && model.picking == null, Modifier.align(Alignment.BottomCenter), if (still) fadeIn() else slideInVertically(Motion.smooth()) { it }, if (still) fadeOut() else slideOutVertically(Motion.smooth()) { it }) { TabBar(model, screen, bottom) }
+                HeroLayer(model.heroes, model.covers)
             }
-            Notice(model, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + if (!wide && framed) TABS + 12.dp else 20.dp))
+            PickBar(model, wide, bottom, Modifier.align(Alignment.BottomCenter).padding(start = if (wide) SIDEBAR else 0.dp))
+            SpeedTest(model)
+            Splash(model, wide)
+            AddSheet(model, wide, bottom); AskSheet(model, wide, bottom)
+            val raised = model.adding || model.picking != null // never over the sheet or the selection bar
+            Notice(model, if (raised) Modifier.align(Alignment.TopCenter).padding(top = top + 14.dp) else Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + if (!wide && framed) TABS + 12.dp else 20.dp))
         }
     }
+}
+
+/**
+ * Space taken by the system's bars at the top and bottom. The reader hides those bars, which slides them away over many frames;
+ * following along would lay out the whole app again for each one, so the space stays reserved instead.
+ */
+@Composable
+private fun steadyInsets(width: Dp, reading: Boolean): Pair<Dp, Dp> {
+    val density = LocalDensity.current; val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout); val keys = WindowInsets.ime
+    val seen = remember(width) { intArrayOf(0, 0) }
+    val px by remember(width, reading, bars, keys, density) {
+        derivedStateOf {
+            seen[0] = maxOf(seen[0], bars.getTop(density)); seen[1] = maxOf(seen[1], bars.getBottom(density))
+            seen[0] to if (reading) seen[1] else maxOf(seen[1], keys.getBottom(density))
+        }
+    }
+    return with(density) { px.first.toDp() to px.second.toDp() }
 }
 
 private fun depth(s: Screen) = when (s) { Screen.Connect -> 0; Screen.Folders -> 1; is Screen.Series -> 2; is Screen.Reader -> 3; else -> 1 }

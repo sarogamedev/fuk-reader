@@ -11,11 +11,15 @@ sqldelight = "2.4.1"
 activity = "1.10.1"
 coreKtx = "1.16.0"
 work = "2.11.2"
+junrar = "8.1.2"
 playAuth = "22.0.0"
 compileSdk = "35"
 minSdk = "26"
 
+profileInstaller = "1.4.1"
+
 [libraries]
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileInstaller" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
@@ -33,6 +37,8 @@ androidx-activity-compose = { module = "androidx.activity:activity-compose", ver
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-work = { module = "androidx.work:work-runtime", version.ref = "work" }
 play-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "playAuth" }
+
+junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

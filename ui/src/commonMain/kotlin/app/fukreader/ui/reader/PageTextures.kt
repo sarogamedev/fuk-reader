@@ -75,13 +75,29 @@ class PageTextures(private val scope: CoroutineScope, private val loader: PageLo
         }
     }
 
-    /** Horizontal slices at [width] px, so long strips stay sharp without one giant texture. */
-    suspend fun slices(page: Int, width: Int): List<Texture> {
+    /** Pages for vertical scrolling, top to bottom in one or more pieces. */
+    val strips = mutableStateMapOf<Int, List<Texture>>()
+    private val cutting = HashMap<Int, Job>()
+    private var stripWidth = 0
+
+    /** Keeps exactly these pages ready at [width] px, most important first, so scrolling finds them already decoded. */
+    fun keepStrips(pages: List<Int>, width: Int) {
+        if (width != stripWidth) { stripWidth = width; cutting.values.forEach { it.cancel() }; cutting.clear(); strips.clear() }
+        val wanted = pages.filter { it in 0 until loader.count }
+        (strips.keys - wanted.toSet()).forEach { strips.remove(it) }
+        (cutting.keys - wanted.toSet()).forEach { cutting.remove(it)?.cancel() }
+        for (p in wanted) if (p !in strips && cutting[p]?.isActive != true) cutting[p] = scope.launch {
+            try { strips[p] = slices(p, width); broken.remove(p) } catch (e: CancellationException) { throw e } catch (e: Throwable) { broken[p] = e }
+        }
+    }
+
+    /** Horizontal slices at [width] px, so long strips stay sharp without one giant texture. Ordinary pages stay in one piece. */
+    private suspend fun slices(page: Int, width: Int): List<Texture> {
         val bytes = loader.bytes(page); var aspect = 1f
         return withContext(decoding) {
             val d = PageDecoder(bytes); val k = width.toFloat() / d.width
             aspect = d.width.toFloat() / d.height
-            val step = (SLICE / k).toInt().coerceAtLeast(1)
+            val step = if (d.height * k <= MAX) d.height else (SLICE / k).toInt().coerceAtLeast(1)
             (0 until d.height step step).map { y ->
                 val bottom = minOf(d.height, y + step)
                 d.decode(IntRect(0, y, d.width, bottom), width, ((bottom - y) * k).roundToInt().coerceAtLeast(1))

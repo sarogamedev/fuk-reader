@@ -1,5 +1,8 @@
 package app.fukreader.ui.reader
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
@@ -74,7 +77,7 @@ import app.fukreader.engine.cache.PageLoader
 import app.fukreader.engine.cache.PageState
 import app.fukreader.engine.library.Issue
 import app.fukreader.ui.app.AppModel
-import app.fukreader.ui.app.LocalShared
+import app.fukreader.ui.app.LocalArrival
 import app.fukreader.ui.app.hero
 import app.fukreader.ui.design.*
 import app.fukreader.ui.library.Cover
@@ -108,17 +111,19 @@ fun ReaderScreen(model: AppModel, issueId: String, from: String, wide: Boolean, 
     var chrome by remember { mutableStateOf(true) }
     // Loading stops the moment the reader closes.
     val loading = remember { CoroutineScope(model.engine.scope.coroutineContext + SupervisorJob(model.engine.scope.coroutineContext[Job])) }
-    DisposableEffect(Unit) { onDispose { loading.cancel() } }
+    DisposableEffect(Unit) { model.engine.busy.value = true; onDispose { loading.cancel(); model.engine.busy.value = false } }
 
     val state by produceState<ReaderState?>(null, attempt) {
         failure = null
         try {
             val loader: PageLoader = withContext(Dispatchers.Default) { model.engine.comics.open(issue, loading) }
             val start = issue.position?.takeIf { !it.finished }?.page ?: 0
-            value = ReaderState(main, loader, start, still, { p -> ended = false; model.engine.reading(issue.id, p, loader.count) }, { ended = true })
-            model.engine.reading(issue.id, start, loader.count)
+            value = ReaderState(main, loader, start, still, { p -> ended = false; if (!model.testing) model.engine.reading(issue.id, p, loader.count) }, { ended = true })
+            if (!model.testing) model.engine.reading(issue.id, start, loader.count)
         } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = e.message ?: "This issue could not be opened" }
     }
+    LaunchedEffect(state) { if (state != null && following != null) { delay(4000); model.engine.comics.prepare(following) } }
+    DisposableEffect(state) { model.reader = state; onDispose { model.reader = null } }
     LaunchedEffect(chrome) { model.immersive = !chrome }
     DisposableEffect(Unit) { onDispose { model.immersive = false } }
 
@@ -127,27 +132,37 @@ fun ReaderScreen(model: AppModel, issueId: String, from: String, wide: Boolean, 
         val two = wide && model.twoPages && maxWidth > maxHeight * .95f
         val full = model.host.fullscreen
         LaunchedEffect(full) { chrome = !full }
-        state?.let { s -> SideEffect { s.two = two; s.fit = model.fit; s.rtl = model.rtl; s.style = if (curlSupported || model.turnStyle != TurnStyle.CURL) model.turnStyle else TurnStyle.SLIDE } }
+        val style = (model.trial ?: model.turnStyle).let { if (it == TurnStyle.CURL && !curlSupported) TurnStyle.SLIDE else it }; val fit = model.fit; val rtl = model.rtl
+        state?.let { s -> SideEffect { s.two = two; s.fit = fit; s.rtl = rtl; s.style = style } }
 
         val target = with(density) {
             if (wide) StageMargin(if (chrome) 80.dp.toPx() else 8.dp.toPx(), if (chrome) 84.dp.toPx() else 8.dp.toPx(), if (chrome) 136.dp.toPx() else 8.dp.toPx())
             else if (chrome) StageMargin(0f, (top + 66.dp).toPx(), (bottom + 202.dp).toPx()) else StageMargin()
         }
-        val side by animateFloatAsState(target.side, Motion.smooth()); val upper by animateFloatAsState(target.top, Motion.smooth()); val lower by animateFloatAsState(target.bottom, Motion.smooth())
-        val margin = StageMargin(side, upper, lower)
+        // Read while drawing, never here: sliding bars must not rebuild this screen on every frame. The springs swing a little past zero.
+        val side = animateFloatAsState(target.side, Motion.smooth()); val upper = animateFloatAsState(target.top, Motion.smooth()); val lower = animateFloatAsState(target.bottom, Motion.smooth())
+        val margin = remember { { StageMargin(side.value.coerceAtLeast(0f), upper.value.coerceAtLeast(0f), lower.value.coerceAtLeast(0f)) } }
+        // On a phone pages are always decoded for the whole screen, so showing and hiding the bars never decodes them again.
+        val settled = if (wide) target else StageMargin()
+        val barred = with(density) { StageMargin(0f, if (wide) 84.dp.toPx() else (top + 66.dp).toPx(), if (wide) 136.dp.toPx() else (bottom + 202.dp).toPx()) }
+        state?.let { s -> SideEffect { s.marginNow = margin } }
 
         val stage = state
-        val settledIn = LocalShared.current?.visibility?.transition?.let { it.currentState == EnterExitState.Visible && it.targetState == EnterExitState.Visible } ?: true
+        val landed = LocalArrival.current?.transition?.let { it.currentState == EnterExitState.Visible && it.targetState == EnterExitState.Visible } ?: true
+        val leaving = LocalArrival.current?.transition?.targetState == EnterExitState.PostExit; val aloft by remember(from) { derivedStateOf { model.heroes.flying(from) } }
+        val settledIn = landed && !leaving && !aloft
         val pageReady by remember(stage) { derivedStateOf { stage != null && stage.spread.first in stage.textures.ready } }
         // The flying cover hands over to the real page once it has landed and the page is there.
         val showStage = stage != null && settledIn && (pageReady || stage.style == TurnStyle.VERTICAL || rememberWaited(stage, 900))
         val handover by animateFloatAsState(if (showStage) 1f else 0f, Motion.fade(if (showStage) 240 else 90))
 
         if (stage != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = handover }) {
-            if (stage.style == TurnStyle.VERTICAL) VerticalStrip(stage, margin, { chrome = !chrome })
-            else PageStage(stage, margin, target, { chrome = !chrome })
+            if (stage.style == TurnStyle.VERTICAL) VerticalStrip(model, stage, barred, { chrome = !chrome })
+            else PageStage(stage, settled, { chrome = !chrome })
         }
-        if (handover < 1f) LandingCover(model, issue, from, margin, 1f - handover)
+        // Always there, usually invisible: it is also where the cover takes off from on the way back.
+        val away by remember { derivedStateOf { handover >= .99f } }
+        LandingCover(model, issue, from, margin, away) { 1f - handover }
 
         val broken by remember(stage) { derivedStateOf { stage?.textures?.broken?.get(stage.page) } }
         if (stage != null) broken?.let { e -> Trouble(e.message ?: "This page could not be shown", "Try again") { stage.textures.retry(stage.page) } }
@@ -182,14 +197,16 @@ private fun rememberWaited(key: Any, ms: Long): Boolean { var done by remember(k
 
 /** The cover in the place where the first page will be; it is what flies in from the shelf and back. */
 @Composable
-private fun BoxScope.LandingCover(model: AppModel, issue: Issue, from: String, margin: StageMargin, alpha: Float) = BoxWithConstraints(Modifier.matchParentSize()) {
-    val d = LocalDensity.current
-    val w = with(d) { maxWidth.toPx() } - 2 * margin.side; val h = with(d) { maxHeight.toPx() } - margin.top - margin.bottom
-    val image = model.covers.peek(issue); val aspect = image?.let { it.width.toFloat() / it.height } ?: .65f
-    val ph = minOf(h, w / aspect); val pw = ph * aspect
-    with(d) {
-        Cover(model.covers, issue, Modifier.offset((margin.side + (w - pw) / 2).toDp(), (margin.top + (h - ph) / 2).toDp()).graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }.hero(from, 2.dp).size(pw.toDp(), ph.toDp()), 2.dp, coverText(issue.titleName), 40, 20.dp)
-    }
+private fun LandingCover(model: AppModel, issue: Issue, from: String, margin: () -> StageMargin, hidden: Boolean, alpha: () -> Float) {
+    val image = model.covers.any(issue); val aspect = image?.let { it.width.toFloat() / it.height } ?: .65f
+    Cover(
+        model.covers, issue,
+        Modifier.layout { m, c ->
+            val gap = margin(); val w = (c.maxWidth - 2 * gap.side).coerceAtLeast(1f); val h = (c.maxHeight - gap.top - gap.bottom).coerceAtLeast(1f)
+            val ph = minOf(h, w / aspect); val pw = ph * aspect; val p = m.measure(Constraints.fixed(pw.roundToInt().coerceAtLeast(1), ph.roundToInt().coerceAtLeast(1)))
+            layout(c.maxWidth, c.maxHeight) { p.place((gap.side + (w - pw) / 2).roundToInt(), (gap.top + (h - ph) / 2).roundToInt()) }
+        }.graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }.hero(from, 2.dp, issue, soft = hidden), 2.dp, coverText(issue.titleName), 40, 20.dp,
+    )
 }
 
 @Composable
@@ -297,7 +314,7 @@ private fun WideBottom(model: AppModel, issue: Issue, s: ReaderState?) = Column(
 private fun Strip(model: AppModel, issue: Issue, s: ReaderState, w: Dp, h: Dp, edge: Dp) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val list = rememberLazyListState(); val half = (maxWidth - w) / 2; val unit = with(LocalDensity.current) { (w + 6.dp).toPx() }
     var pointer by remember { mutableStateOf<Float?>(null) }; val still = LocalReduceMotion.current; var first by remember { mutableStateOf(true) }
-    LaunchedEffect(s.page) { if (first || still) list.scrollToItem(s.page) else list.animateScrollToItem(s.page); first = false }
+    LaunchedEffect(s.page) { if (!first) androidx.compose.runtime.snapshotFlow { s.turning }.first { !it }; if (first || still) list.scrollToItem(s.page) else list.animateScrollToItem(s.page); first = false }
     LazyRow(
         Modifier.fillMaxWidth().height(h + 20.dp).pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); if (isDesktop) pointer = if (e.type == PointerEventType.Exit) null else e.changes.first().position.x } } },
         list, PaddingValues(horizontal = half), reverseLayout = s.rtl, horizontalArrangement = Arrangement.spacedBy(6.dp, if (s.rtl) Alignment.End else Alignment.Start), verticalAlignment = Alignment.Bottom,

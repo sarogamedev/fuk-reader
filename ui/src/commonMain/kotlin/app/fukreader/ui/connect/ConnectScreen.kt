@@ -1,5 +1,8 @@
 package app.fukreader.ui.connect
 
+import app.fukreader.ui.library.Cover
+import app.fukreader.ui.library.CoverImages
+import app.fukreader.engine.library.Issue
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,7 +72,7 @@ fun ConnectScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) {
     }
 }
 
-@Composable private fun Brand() = Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Logo(36.dp, 17, 8.dp); Display("FU#K READER", 20, tracking = .5.sp) }
+@Composable internal fun Brand() = Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Logo(36.dp, 17, 8.dp); Display("FU#K READER", 20, tracking = .5.sp) }
 
 @Composable
 private fun Pitch(size: Int) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -80,7 +83,7 @@ private fun Pitch(size: Int) = Column(verticalArrangement = Arrangement.spacedBy
 @Composable
 private fun Actions(model: AppModel) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     FilledButton(if (model.connecting) "Waiting for Google…" else if (model.signedIn) "Choose your comics folder" else "Connect Google Drive", { model.connect() }, Modifier.fillMaxWidth(), Ink.Paper) { DriveMark(22.dp) }
-    OutlineButton("Open files from ${model.host.deviceName}", { model.openLocal() }, Modifier.fillMaxWidth())
+    OutlineButton("Add comics from ${model.host.deviceName}", { model.adding = true }, Modifier.fillMaxWidth())
     Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp), Arrangement.spacedBy(8.dp)) {
         Icon(Glyphs.Lock, 14.dp, Ink.Muted, 2f, Modifier.padding(top = 1.dp))
         Label("Google grants read-only access to your Drive; the app only opens the folders you pick. Your comics are never changed. Only your reading position is saved back.", 12, color = Ink.Muted, lineHeight = 1.45f)
@@ -93,16 +96,19 @@ private val CARDS = listOf(
     Card("NEON\nSAINTS", Ink.Accent, 91f, 6f, 160f, 240f, 0f, 1.25f, "#08", 26),
 )
 
-/** Three covers fan out of one pile, then float with the phone's tilt or the pointer. */
+/**
+ * Three covers fan out of one pile, then float with the phone's tilt or the pointer.
+ * Given [issues], it shows their real covers, the first one in front; otherwise the design's sample cards.
+ */
 @Composable
-private fun Fan(tilt: () -> Offset, scale: Float, modifier: Modifier) = Box(modifier.height(270.dp * scale)) {
+internal fun Fan(tilt: () -> Offset, scale: Float, modifier: Modifier, covers: CoverImages? = null, issues: List<Issue> = emptyList()) = Box(modifier.height(270.dp * scale)) {
     val still = LocalReduceMotion.current
     CARDS.forEachIndexed { i, c ->
         val t = remember { Animatable(if (still) 1f else 0f) }; val sway = remember { Animatable(0f) }; val bob = remember { Animatable(0f) }
         LaunchedEffect(Unit) { if (!still) { delay(120L + 90 * (2 - i)); t.animateTo(1f, Motion.drift()) } }
         LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { tilt().x }.collect { if (!still) sway.snapTo(sway.value + (it - sway.value) * .22f) } }
         LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { tilt().y }.collect { if (!still) bob.snapTo(bob.value + (it - bob.value) * .22f) } }
-        val shape = RoundedCornerShape(6.dp * scale)
+        val shape = RoundedCornerShape(6.dp * scale); val issue = if (covers == null) null else issues.getOrNull((i + 1) % 3)
         Box(
             Modifier.offset(c.x.dp * scale, c.y.dp * scale).graphicsLayer {
                 val p = t.value
@@ -110,10 +116,14 @@ private fun Fan(tilt: () -> Offset, scale: Float, modifier: Modifier) = Box(modi
                 translationX = centre * (1 - p) + sway.value * 15f * c.depth * scale * density; translationY = (1 - p) * 46f * density + bob.value * 10f * c.depth * scale * density
                 rotationZ = c.angle * p; rotationY = sway.value * 9f * c.depth; rotationX = -bob.value * 7f * c.depth; cameraDistance = 14f
                 alpha = (p * 3).coerceIn(0f, 1f)
-            }.size(c.w.dp * scale, c.h.dp * scale).shadow(if (c.number != null) 24.dp else 18.dp, shape).clip(shape).background(c.color).halftone(7.dp).border(3.dp, Ink.Background, shape).padding(13.dp * scale),
+            }.size(c.w.dp * scale, c.h.dp * scale).shadow(if (c.number != null) 24.dp else 18.dp, shape).clip(shape).then(if (issue != null) Modifier else Modifier.background(c.color).halftone(7.dp)),
         ) {
-            c.number?.let { Label(it, (11 * scale).toInt(), 700, Ink.Background) }
-            Display(c.text, (c.font * scale).toInt(), Ink.Background, Modifier.align(Alignment.BottomStart), lineHeight = 1f)
+            if (issue != null && covers != null) Cover(covers, issue, Modifier.fillMaxSize(), 6.dp * scale)
+            else Box(Modifier.fillMaxSize().padding(13.dp * scale)) {
+                c.number?.let { Label(it, (11 * scale).toInt(), 700, Ink.Background) }
+                Display(c.text, (c.font * scale).toInt(), Ink.Background, Modifier.align(Alignment.BottomStart), lineHeight = 1f)
+            }
+            Box(Modifier.fillMaxSize().border(3.dp, Ink.Background, shape))
         }
     }
 }

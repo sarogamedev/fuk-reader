@@ -19,11 +19,11 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "app.fukreader"
+        applicationId = "saro.app.fukreader"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 6
+        versionName = "1.3.0"
         // "-Psimulate" builds an app that reads from the simulated Drive on this computer (devtools serve).
         val simulate = project.hasProperty("simulate")
         buildConfigField("String", "SIMULATED_DRIVE", if (simulate) "\"http://10.0.2.2:8099\"" else "\"\"")
@@ -40,11 +40,35 @@ android {
     }
     buildFeatures { buildConfig = true }
 }
+// Android compiles an installed app ahead of time only if it finds a profile. The standard build puts one where Google Play
+// and the profile installer look, which helps a day later at best. Android 15, and 14 with updates, also reads this path at install,
+// so an app installed from a file starts out compiled.
+abstract class InstallProfile : DefaultTask() {
+    @get:InputFiles abstract val rules: ConfigurableFileCollection
+    @get:InputFiles abstract val dex: ConfigurableFileCollection
+    @get:OutputDirectory abstract val out: DirectoryProperty
+    @TaskAction fun write() {
+        val text = rules.asFileTree.files.single { it.name == "baseline-prof.txt" }
+        val profile = com.android.tools.profgen.HumanReadableProfile(text, com.android.tools.profgen.Diagnostics { }) ?: throw GradleException("The compile profile could not be read")
+        val files = dex.asFileTree.files.filter { it.extension == "dex" }.sortedBy { it.name }.map { com.android.tools.profgen.DexFile(it) }
+        val target = out.get().file("art-profile/baseline.prof").asFile.apply { parentFile.mkdirs() }
+        target.outputStream().use { com.android.tools.profgen.ArtProfile(profile, com.android.tools.profgen.ObfuscationMap.Empty, files).save(it, com.android.tools.profgen.ArtProfileSerializer.V0_1_5_S) }
+    }
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val task = tasks.register<InstallProfile>("installProfile") {
+        dependsOn("compileReleaseArtProfile", "minifyReleaseWithR8")
+        rules.from(layout.buildDirectory.dir("intermediates/combined_art_profile/release")); dex.from(layout.buildDirectory.dir("intermediates/dex/release/minifyReleaseWithR8"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(task, InstallProfile::out)
+}
+
 dependencies {
     implementation(project(":ui"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.work)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.play.auth)
     implementation(libs.okio)
     implementation(libs.sqldelight.android)

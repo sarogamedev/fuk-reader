@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEvent
@@ -13,6 +14,7 @@ import app.fukreader.engine.SyncStatus
 import app.fukreader.engine.library.Issue
 import app.fukreader.engine.library.Library
 import app.fukreader.engine.library.LocalFile
+import app.fukreader.engine.library.LocalRoot
 import app.fukreader.engine.library.Title
 import app.fukreader.engine.sync.DriveSync
 import app.fukreader.ui.library.CoverImages
@@ -44,9 +46,23 @@ interface Host {
     /** "this Mac" or "this device" */
     val deviceName: String
     suspend fun pickComics(): List<LocalFile>
+    /** One or more folders, depending on what the system's picker allows. */
+    suspend fun pickFolders(): List<LocalRoot>
     val fullscreen: Boolean get() = false
+    /** App version, device and system, for the speed test. */
+    suspend fun about(): String = "FU#K READER on $deviceName"
     fun toggleFullscreen() = Unit
     fun openUrl(url: String) = Unit
+}
+
+/** What is being ticked on the current screen. */
+enum class Picking { TITLES, ISSUES, DOWNLOADS }
+
+/** A removal waiting for a yes. */
+sealed interface Ask {
+    val all: List<Issue>
+    data class Titles(val titles: List<Title>) : Ask { override val all get() = titles.flatMap { it.issues } }
+    data class Issues(val issues: List<Issue>) : Ask { override val all get() = issues }
 }
 
 /** Makes empty bar space move the window on the Mac. */
@@ -68,9 +84,18 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     /** The shelf deals its covers out once per launch. */
     var dealt = false
 
-    val covers = CoverImages(engine, scope)
+    val covers = CoverImages(engine)
+    val heroes = Heroes()
     val stack = mutableStateListOf<Screen>()
     val screen: Screen? get() = stack.lastOrNull()
+    // ---- speed test ----
+    var testing by mutableStateOf(false)
+    var report by mutableStateOf<String?>(null)
+    /** Overrides the page turn setting while testing. */
+    var trial by mutableStateOf<TurnStyle?>(null)
+    var scroller: androidx.compose.foundation.gestures.ScrollableState? = null
+    var reader: app.fukreader.ui.reader.ReaderState? = null
+
     /** Lets ⌘F put the cursor in the search field. */
     val searchRequester = androidx.compose.ui.focus.FocusRequester()
     val searchFocus: androidx.compose.ui.Modifier get() = androidx.compose.ui.Modifier.focusRequester(searchRequester)
@@ -83,7 +108,7 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
         scope.launch { engine.downloads.progress.collect { downloading = it } }
         scope.launch { engine.auth.signedIn.collect { if (it != signedIn) { signedIn = it; if (it) engine.onForeground() } } }
         scope.launch { engine.store.settings.collect { prefs = it; begin() } }
-        scope.launch { engine.store.library.collect { library = it; begin() } }
+        scope.launch { engine.store.library.collect { library = it; begin(); engine.makeCovers(it) } }
     }
 
     /** Picks the first screen once the database has answered. */
@@ -91,14 +116,58 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
         if (stack.isNotEmpty() || prefs == null || !library.loaded) return
         stack += if (library.titles.isNotEmpty() || prefs!![DriveSync.ROOT] != null) Screen.Home() else Screen.Connect
         engine.onForeground()
+        if (library.titles.isEmpty()) splash = null else scope.launch { splash = pickSplash() }
+    }
+
+    /** Covers for the opening screen. Empty while they are being chosen; null once it has gone, or if there is nothing to show. */
+    var splash by mutableStateOf<List<app.fukreader.engine.library.Issue>?>(emptyList()); private set
+    fun endSplash() { splash = null }
+
+    /** Three covers from three different titles where there are that many, preferring ones already made, so they show at once. */
+    private suspend fun pickSplash(): List<app.fukreader.engine.library.Issue> {
+        val chosen = ArrayList<app.fukreader.engine.library.Issue>()
+        for (t in library.titles.shuffled().take(3)) chosen += t.issues.shuffled().take(8).firstOrNull { engine.comics.hasCover(it) } ?: t.cover
+        for (i in library.issues.shuffled()) { if (chosen.size >= 3) break; if (i !in chosen) chosen += i }
+        // Give the pictures a moment to be ready; any that are late appear as they come.
+        kotlinx.coroutines.withTimeoutOrNull(900) { kotlinx.coroutines.coroutineScope { chosen.map { launch { runCatching { covers.load(it, false) } } } } }
+        return chosen
+    }
+
+    // ---- selecting ----
+
+    var picking by mutableStateOf<Picking?>(null); private set
+    val picked = mutableStateSetOf<String>()
+    /** Everything the screen shows that could be ticked. */
+    var pickable by mutableStateOf<List<String>>(emptyList())
+    var adding by mutableStateOf(false)
+    var importing by mutableStateOf(false); private set
+    var ask by mutableStateOf<Ask?>(null)
+
+    /** Starts selecting if needed, and ticks or unticks [id]. */
+    fun pick(kind: Picking, id: String? = null) {
+        if (picking != kind) { picked.clear(); picking = kind }
+        if (id != null && !picked.remove(id)) picked += id
+    }
+    fun pickAll(on: Boolean) { picked.clear(); if (on) picked += pickable }
+    fun stopPicking() { picking = null; picked.clear() }
+    val pickedTitles get() = if (picking == Picking.TITLES) library.titles.filter { it.id in picked } else emptyList()
+    val pickedIssues get() = if (picking == Picking.TITLES) pickedTitles.flatMap { it.issues } else library.issues.filter { it.id in picked }
+
+    fun remove(what: Ask) {
+        ask = null; stopPicking()
+        act {
+            engine.downloads.remove(what.all.filter { it.offline != app.fukreader.engine.library.OfflineState.NONE })
+            if (what is Ask.Titles) engine.store.remove(emptyList(), what.titles) else engine.store.remove(what.all, emptyList())
+            notice = if (what is Ask.Titles) "Removed ${if (what.titles.size == 1) what.titles[0].name else "${what.titles.size} titles"}" else "Removed ${if (what.all.size == 1) what.all[0].longLabel else "${what.all.size} issues"}"
+        }
     }
 
     // ---- navigation ----
 
-    fun open(s: Screen) { if (screen != s) stack += s }
-    fun tab(s: Screen) { while (stack.size > 0) stack.removeAt(stack.lastIndex); stack += s }
-    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else if (screen !is Screen.Home && library.titles.isNotEmpty()) tab(Screen.Home()) }
-    val canGoBack get() = stack.size > 1 || (screen != Screen.Home() && screen != Screen.Connect && library.titles.isNotEmpty())
+    fun open(s: Screen) { if (screen != s) { stopPicking(); heroes.depart(); stack += s } }
+    fun tab(s: Screen) { stopPicking(); adding = false; while (stack.size > 0) stack.removeAt(stack.lastIndex); stack += s }
+    fun back() { if (ask != null) ask = null else if (adding) adding = false else if (picking != null) stopPicking() else if (stack.size > 1) { heroes.depart(); stack.removeAt(stack.lastIndex) } else if (screen !is Screen.Home && library.titles.isNotEmpty()) tab(Screen.Home()) }
+    val canGoBack get() = ask != null || adding || picking != null || stack.size > 1 || (screen != Screen.Home() && screen != Screen.Connect && library.titles.isNotEmpty())
     fun read(issue: Issue, from: String) = open(Screen.Reader(issue.id, from))
     fun replaceReader(issue: Issue) { stack[stack.lastIndex] = Screen.Reader(issue.id, "next") }
 
@@ -112,13 +181,26 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
         act { try { engine.auth.signIn(); signedIn = true; then() } finally { connecting = false } }
     }
 
-    fun openLocal() = act {
-        val files = host.pickComics()
-        if (files.isEmpty()) return@act
-        engine.store.addLocal(files)
-        if (screen == Screen.Connect) tab(Screen.Home())
-        notice = if (files.size == 1) "Added ${files[0].name}" else "Added ${files.size} comics"
+    fun openLocal() = import { addFiles(host.pickComics()) }
+    fun addFolders() = import { addRoots(host.pickFolders()) }
+
+    private fun import(block: suspend () -> Unit) { if (!importing) act { importing = true; try { block() } finally { importing = false } } }
+
+    suspend fun addFiles(files: List<LocalFile>) {
+        if (files.isEmpty()) return
+        engine.store.addFiles(files); landed()
+        notice = if (files.size == 1) "Added ${files[0].name}" else "Added ${files.size} issues"
     }
+
+    suspend fun addRoots(folders: List<LocalRoot>) {
+        if (folders.isEmpty()) return
+        val empty = ArrayList<String>(); var n = 0
+        for (f in folders) engine.addFolder(f).let { if (it == 0) empty += f.name else n += it }
+        if (n > 0) landed()
+        notice = listOfNotNull(if (n > 0) "Added ${if (n == 1) "1 issue" else "$n issues"}" else null, if (empty.isNotEmpty()) "No .cbz or .cbr files in ${empty.joinToString()}" else null).joinToString(". ")
+    }
+
+    private fun landed() { if (screen == Screen.Connect) { val keep = adding; tab(Screen.Home()); adding = keep } }
 
     fun syncNow() { if (signedIn) engine.sync() else connect { engine.sync() } }
     fun signOut() = act { engine.signOut(); if (library.titles.none { it.source == app.fukreader.engine.library.SourceKind.LOCAL }) tab(Screen.Connect) else tab(Screen.Home()) }

@@ -34,12 +34,20 @@ class AppDriver(val w: Int, val h: Int, private val density: Float = 1.5f, signe
     private val scope = CoroutineScope(SupervisorJob() + main)
     val engine = Engine(desktopPlatform(File(dir, "data"), File(dir, "cache"), SimulatedAuth(signedIn), { b, n -> shrinkImage(b, n) }, drive.url))
     lateinit var model: AppModel
+    var folders = emptyList<app.fukreader.engine.library.LocalRoot>()
+    /** Lists only follow a finger, not a mouse. */
+    var pointer = androidx.compose.ui.input.pointer.PointerType.Mouse
     private lateinit var scene: ImageComposeScene
     private var t = 0L
 
-    init {
+    init { start() }
+
+    /** Starts the app again on the same data, as reopening it would. */
+    fun relaunch() { on { scene.close() }; start() }
+
+    private fun start() {
         on {
-            model = AppModel(engine, object : Host { override val deviceName = "this Mac"; override suspend fun pickComics() = emptyList<LocalFile>() }, scope)
+            model = AppModel(engine, object : Host { override val deviceName = "this Mac"; override suspend fun pickComics() = emptyList<LocalFile>(); override suspend fun pickFolders() = folders }, scope)
             scene = ImageComposeScene((w * density).toInt(), (h * density).toInt(), Density(density), coroutineContext = main) { App(model) }
         }
     }
@@ -48,9 +56,11 @@ class AppDriver(val w: Int, val h: Int, private val density: Float = 1.5f, signe
 
     /** Advances [ms] of app time, giving background work real time to finish alongside. */
     fun run(ms: Int) { repeat((ms / 16).coerceAtLeast(1)) { t += 16_666_667; on { scene.render(t).close() }; Thread.sleep(4) } }
+    /** One frame that comes [ms] late, as on a busy phone. */
+    fun stall(ms: Int) { t += ms * 1_000_000L; on { scene.render(t).close() } }
     fun until(what: String, ms: Int = 15000, test: () -> Boolean) { repeat(ms / 16) { if (on(test)) return; run(16); Thread.sleep(6) }; error("Timed out waiting for $what") }
     fun shot(name: String) = on { File(shots, "$name.png").writeBytes(scene.render(t).encodeToData()!!.bytes) }
-    private fun event(type: PointerEventType, x: Float, y: Float) = on { scene.sendPointerEvent(type, Offset(x * density, y * density), timeMillis = t / 1_000_000) }
+    private fun event(type: PointerEventType, x: Float, y: Float) = on { scene.sendPointerEvent(type, Offset(x * density, y * density), timeMillis = t / 1_000_000, type = pointer) }
     fun move(x: Float, y: Float) = event(PointerEventType.Move, x, y)
     fun down(x: Float, y: Float) { move(x, y); event(PointerEventType.Press, x, y) }
     fun up(x: Float, y: Float) = event(PointerEventType.Release, x, y)

@@ -117,9 +117,49 @@ class LibraryTest {
         e.downloads.remove(listOf(e.issue("A 1.cbz"))); assertEquals(0, e.downloads.usedBytes()); assertEquals(OfflineState.NONE, e.issue("A 1.cbz").offline)
     }
 
+    @Test fun readingListNames() {
+        val n = IssueName.all(listOf("036 Old Man Logan 001 (2015) (5 covers) (digital).cbz", "118 Armor Wars 0.5 (Toys 'R' Us Giveaway) (2015) GetComics.INFO.cbz", "184 Spider-Island 02 (of 05) A story (2015).cbz",
+            "142 1872 003 (2015) (digital).cbz", "131 1602 Witch Hunter Angela 004 (2015).cbz", "086 X-Men '92 001 (2015) (F).cbr", "081 Where Monsters Dwell Vol 2 001(2015)(Digital).cbr", "080 Secret Wars 2099 05 (of 05) (2015).cbr"), "Secret Wars (Story Arc)").map { it.full }
+        assertEquals(listOf("Old Man Logan #01", "Armor Wars #0.5", "Spider-Island #02 A story", "1872 #03", "1602 Witch Hunter Angela #04", "X-Men '92 #01", "Where Monsters Dwell #01", "Secret Wars 2099 #05"), n)
+        assertEquals(listOf(null, "#02"), IssueName.all(listOf("Saga 001.cbz", "Saga 002.cbz"), "Saga").map { it.full ?: it.number }.let { listOf(null, it[1]) })
+        assertEquals(listOf("#01", "#02", "#03"), IssueName.all(listOf("01 Saga 001.cbz", "02 Saga 002.cbz", "03 Saga 003.cbz"), "Saga").map { it.number })
+    }
+
+    @Test fun foldersOnThisDevice() = runBlocking {
+        val e = device("local"); val root = dir.resolve("Arc"); val inner = root.resolve("Arc (2015)").apply { mkdirs() }
+        fun put(d: java.io.File, name: String, seed: Int) = d.resolve(name).also { d.mkdirs(); it.writeBytes(comic(seed)) }
+        for (i in 1..5) put(inner, "00$i Series $i 001.cbz", i)
+        val one = put(inner, "006 Series 1 002.cbr", 6)
+        // The old way: picked as single files, and partly read.
+        e.store.addFiles(listOf(one).map { app.fukreader.engine.library.LocalFile(it.name, it.path, null, it.length(), it.lastModified()) })
+        e.store.savePosition(e.store.library.first().issues.single().id, 3, 6)
+        suspend fun add(f: java.io.File) = listFolder(f.path)!!.let { e.store.putFolder(app.fukreader.engine.library.LocalRoot(f.path, f.name), it, true) }
+        suspend fun titles() = e.store.library.first().titles
+        add(root)
+        val t = titles().single(); assertEquals("Arc (2015)", t.name); assertEquals((1..5).map { "Series $it #01" } + "Series 1 #02", t.issues.map { it.label }); assertEquals(3, t.issues.last().position!!.page)
+        // A second folder, with two titles in it.
+        val more = dir.resolve("More"); put(more.resolve("Saga"), "Saga 001.cbz", 20); put(more.resolve("Saga/Extras"), "Saga 002.cbz", 21); put(more.resolve("Paper Girls"), "Paper Girls 01.cbz", 22); add(more)
+        assertEquals(setOf("Arc (2015)" to 6, "Saga" to 2, "Paper Girls" to 1), titles().map { it.name to it.issues.size }.toSet())
+        // Removing hides for good, also after looking through the folder again; adding it again brings it back.
+        e.store.remove(listOf(t.issues[0]), titles().filter { it.name == "Saga" })
+        suspend fun again() { for (r in e.store.folders.first()) e.store.putFolder(r, listFolder(r.location)!!, false) }
+        again(); assertEquals(setOf("Arc (2015)" to 5, "Paper Girls" to 1), titles().map { it.name to it.issues.size }.toSet())
+        put(inner, "007 Series 9 001.cbz", 30); again(); assertEquals(listOf("Series 9 #01"), e.store.library.first().fresh.map { it.label })
+        e.store.remove(emptyList(), titles().filter { it.name == "Paper Girls" }); assertEquals(1, e.store.folders.first().size); add(more); assertEquals(3, titles().size)
+        e.store.remove(emptyList(), titles()); assertEquals(0, titles().size); assertEquals(0, e.store.folders.first().size); assertTrue(one.exists())
+        add(root); assertEquals(7, titles().single().issues.size)
+    }
+
+    @Test fun removedDriveTitlesStayAway() = runBlocking {
+        val c = server.folder("Comics"); val a = server.folder("Alpha", c); server.file("Alpha 1.cbz", a, bytes = comic(1)); server.file("Beta 1.cbz", server.folder("Beta", c), bytes = comic(2))
+        val e = device("r"); e.driveSync.choose(c, "Comics", "Comics", emptySet()); var lib = e.ok(); e.store.remove(emptyList(), lib.titles.filter { it.name == "Alpha" })
+        server.file("Alpha 2.cbz", a, bytes = comic(3)); lib = e.ok(); assertEquals(listOf("Beta"), lib.titles.map { it.name }); assertEquals(1, e.store.hiddenCount.first())
+        e.store.restoreHidden(); assertEquals(2, e.store.library.first().titles.size)
+    }
+
     @Test fun coversAreFetchedOnce() = runBlocking {
         val f = server.folder("Comics"); server.file("A 1.cbz", f, bytes = comic(1)); val e = device("c"); e.driveSync.choose(f, "Comics", "Comics", emptySet()); e.ok()
-        val i = e.issue("A 1.cbz"); assertContentEquals(Random(101).nextBytes(20_000), e.comics.cover(i)); assertEquals(6, e.issue("A 1.cbz").pageCount)
+        val i = e.issue("A 1.cbz"); assertContentEquals(Random(101).nextBytes(20_000), e.comics.cover(i)); withTimeout(10.seconds) { e.store.library.first { l -> l.issues.single().pageCount == 6 } }
         server.resetStats(); e.comics.cover(i); assertEquals(0, server.requests.get())
     }
 }

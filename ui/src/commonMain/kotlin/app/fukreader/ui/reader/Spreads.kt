@@ -68,7 +68,7 @@ class StageLayout(val stage: Size, val margin: StageMargin, val two: Boolean, va
         }
     }
 
-    /** The paper that moves between two spreads, and the shared book position at [progress] 0..1. */
+    /** The paper that moves between two spreads. */
     fun sheet(front: Laid, under: Laid): Rect {
         if (!two) return front.a!!
         val x = front.spineX
@@ -76,9 +76,6 @@ class StageLayout(val stage: Size, val margin: StageMargin, val two: Boolean, va
         fun left(l: Laid) = listOfNotNull(l.a, l.b).filter { it.left < x - 1 }.minByOrNull { it.left }?.let { Rect(x, it.top, 2 * x - it.left, it.bottom) }
         return right(front) ?: left(under) ?: front.bounds
     }
-
-    fun shiftAt(front: Spread, under: Spread, progress: Float, aspect: (Int) -> Float) =
-        lerp(shift(front, aspect), shift(under, aspect), progress.coerceIn(0f, 1f))
 }
 
 /** Zoom around the middle of the stage, then move by [pan]. */

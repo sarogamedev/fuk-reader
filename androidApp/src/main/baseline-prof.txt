@@ -1,0 +1,16 @@
+HSPLapp/fukreader/**->**(**)**
+Lapp/fukreader/**;
+HSPLandroidx/**->**(**)**
+Landroidx/**;
+HSPLkotlin/**->**(**)**
+Lkotlin/**;
+HSPLkotlinx/**->**(**)**
+Lkotlinx/**;
+HSPLokio/**->**(**)**
+Lokio/**;
+HSPLapp/cash/sqldelight/**->**(**)**
+Lapp/cash/sqldelight/**;
+HSPLcom/github/junrar/**->**(**)**
+Lcom/github/junrar/**;
+HSPLorg/jetbrains/compose/**->**(**)**
+Lorg/jetbrains/compose/**;

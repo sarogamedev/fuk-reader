@@ -29,8 +29,9 @@ import app.fukreader.engine.Keychain
 import app.fukreader.engine.desktopPlatform
 import app.fukreader.engine.drive.SimulatedAuth
 import app.fukreader.engine.driveHttp
-import app.fukreader.engine.library.IssueName
+import app.fukreader.engine.archive.isComicFile
 import app.fukreader.engine.library.LocalFile
+import app.fukreader.engine.library.LocalRoot
 import app.fukreader.ui.app.App
 import app.fukreader.ui.app.AppModel
 import app.fukreader.ui.app.Host
@@ -66,9 +67,8 @@ private fun createEngine(): Engine {
     return Engine(desktopPlatform(data, cache, auth, { b, w -> shrinkImage(b, w) }, simulated ?: "https://www.googleapis.com"))
 }
 
-private fun comics(files: List<File>): List<LocalFile> = files.flatMap { f -> if (f.isDirectory) f.walkTopDown().maxDepth(4).filter { it.isFile }.toList() else listOf(f) }
-    .filter { it.extension.equals("cbz", true) && !it.name.startsWith(".") }
-    .map { LocalFile(it.name, it.absolutePath, IssueName.series(it.name), it.length(), it.lastModified()) }
+private fun comics(files: List<File>): List<LocalFile> = files.filter { it.isFile && isComicFile(it.name) }.map { LocalFile(it.name, it.absolutePath, it.absoluteFile.parentFile?.name, it.length(), it.lastModified()) }
+private fun roots(files: List<File>): List<LocalRoot> = files.filter { it.isDirectory }.map { LocalRoot(it.absolutePath, it.name) }
 
 private class MacHost(private val window: () -> Frame?, private val state: WindowState) : Host {
     override val deviceName = "this Mac"
@@ -76,8 +76,13 @@ private class MacHost(private val window: () -> Frame?, private val state: Windo
     override fun toggleFullscreen() { state.placement = if (fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen }
     override fun openUrl(url: String) = Desktop.getDesktop().browse(URI(url))
     override suspend fun pickComics(): List<LocalFile> {
-        val dialog = FileDialog(window(), "Open comics", FileDialog.LOAD).apply { isMultipleMode = true; setFilenameFilter { _, n -> n.endsWith(".cbz", true) }; isVisible = true }
+        val dialog = FileDialog(window(), "Open comics", FileDialog.LOAD).apply { isMultipleMode = true; setFilenameFilter { _, n -> isComicFile(n) }; isVisible = true }
         return comics(dialog.files.toList())
+    }
+    override suspend fun pickFolders(): List<LocalRoot> {
+        // The Mac's own panel; ⌘ or shift picks several folders.
+        System.setProperty("apple.awt.fileDialogForDirectories", "true")
+        try { return roots(FileDialog(window(), "Add folders", FileDialog.LOAD).apply { isMultipleMode = true; isVisible = true }.files.toList()) } finally { System.setProperty("apple.awt.fileDialogForDirectories", "false") }
     }
 }
 
@@ -96,12 +101,12 @@ fun main() {
                 val reading = model.screen is Screen.Reader
                 when {
                     e.type == KeyEventType.KeyDown && e.isMetaPressed && e.key == Key.F && !reading -> { runCatching { model.searchRequester.requestFocus() }; true }
-                    e.type == KeyEventType.KeyDown && e.isMetaPressed && e.key == Key.O -> { model.openLocal(); true }
+                    e.type == KeyEventType.KeyDown && e.isMetaPressed && e.key == Key.O -> { model.adding = true; true }
                     e.type == KeyEventType.KeyDown && e.isMetaPressed && e.key == Key.R -> { model.syncNow(); true }
                     e.type == KeyEventType.KeyDown && e.isMetaPressed && e.key == Key.Comma -> { model.tab(Screen.Settings); true }
                     e.isMetaPressed -> false
                     reading -> model.onReaderKey?.invoke(e) ?: false
-                    e.type == KeyEventType.KeyDown && e.key == Key.Escape -> { if (model.query.isNotEmpty()) model.query = "" else if (model.canGoBack) model.back(); true }
+                    e.type == KeyEventType.KeyDown && e.key == Key.Escape -> { if (model.ask != null || model.adding || model.picking != null) model.back() else if (model.query.isNotEmpty()) model.query = "" else if (model.canGoBack) model.back(); true }
                     else -> false
                 }
             },
@@ -110,9 +115,8 @@ fun main() {
                 frame = window; window.minimumSize = java.awt.Dimension(420, 600); window.background = java.awt.Color(0x0D0D0F)
                 window.rootPane.putClientProperty("apple.awt.fullWindowContent", true); window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true); window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
                 fun add(files: List<File>) = model.act {
-                    val found = comics(files); if (found.isEmpty()) { model.notice = "Only .cbz files can be opened"; return@act }
-                    engine.store.addLocal(found); model.notice = if (found.size == 1) "Added ${found[0].name}" else "Added ${found.size} comics"
-                    if (model.screen == Screen.Connect) model.tab(Screen.Home())
+                    val found = comics(files); val folders = roots(files); if (found.isEmpty() && folders.isEmpty()) { model.notice = "Only .cbz and .cbr files can be opened"; return@act }
+                    model.addFiles(found); model.addRoots(folders)
                 }
                 receive = { add(it); window.toFront() }; if (opened.isNotEmpty()) { add(opened.toList()); opened.clear() }
                 window.contentPane.dropTarget = object : DropTarget() {

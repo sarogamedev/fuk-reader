@@ -1,5 +1,10 @@
 package app.fukreader.engine
 
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.first
+import app.fukreader.engine.library.SourceKind
+import app.fukreader.engine.drive.Priority
 import app.cash.sqldelight.db.SqlDriver
 import app.fukreader.db.ComicDb
 import app.fukreader.engine.cache.PageStore
@@ -8,7 +13,10 @@ import app.fukreader.engine.drive.SignInRequired
 import app.fukreader.engine.drive.TokenProvider
 import app.fukreader.engine.library.Comics
 import app.fukreader.engine.library.Downloads
+import app.fukreader.engine.library.FolderLister
+import app.fukreader.engine.library.Library
 import app.fukreader.engine.library.LibraryStore
+import app.fukreader.engine.library.LocalRoot
 import app.fukreader.engine.library.LocalOpener
 import app.fukreader.engine.library.Thumbnailer
 import app.fukreader.engine.sync.DriveSync
@@ -43,6 +51,9 @@ class SignInCancelled : Exception("Sign-in was cancelled")
 class Platform(
     val driver: SqlDriver, val files: FileSystem, val dataDir: Path, val cacheDir: Path, val http: HttpClient, val auth: DriveAuth,
     val thumbnailer: Thumbnailer, val localOpener: LocalOpener, val io: CoroutineDispatcher, val driveUrl: String = "https://www.googleapis.com",
+    val folders: FolderLister = FolderLister { null },
+    /** For heavy work nobody is waiting on: few threads, and on Android low-priority ones, so drawing always comes first. */
+    val quiet: CoroutineDispatcher = io.limitedParallelism(3),
 )
 
 sealed interface SyncStatus {
@@ -59,8 +70,10 @@ class Engine(val platform: Platform) {
     val drive = DriveClient(platform.http, auth, baseUrl = platform.driveUrl)
     val pages = PageStore(platform.files, platform.cacheDir / "pages", platform.io, DEFAULT_CACHE)
     private val covers = PageStore(platform.files, platform.cacheDir / "covers", platform.io, 400L * MB)
+    /** Page counts learned lately. Saved in batches: each save redraws the shelf. */
+    private val counts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val downloads = Downloads(store, drive, platform.files, platform.dataDir / "offline", scope, platform.io)
-    val comics = Comics(store, drive, downloads, platform.localOpener, pages, covers, platform.thumbnailer, platform.files, platform.io)
+    val comics = Comics(store, drive, downloads, platform.localOpener, pages, covers, platform.thumbnailer, platform.files, platform.io, platform.quiet) { id, n -> counts.update { it + (id to n) } }
     val driveSync = DriveSync(drive, store)
     private val progressSync = ProgressSync(drive, store, ::deviceId)
 
@@ -71,10 +84,48 @@ class Engine(val platform: Platform) {
 
     init {
         scope.launch { store.get(CACHE_LIMIT)?.toLongOrNull()?.let { pages.setLimit(it) } }
+        scope.launch { counts.collect { if (it.isNotEmpty()) { delay(3000); store.setPageCounts(counts.getAndUpdate { emptyMap() }) } } }
     }
 
     /** Call when the app opens or returns to the front. */
-    fun onForeground() { if (auth.signedIn.value) { sync(); downloads.resume() } }
+    fun onForeground() {
+        rescanFolders()
+        if (auth.signedIn.value) { sync(); downloads.resume() }
+    }
+
+    /** True while an issue is open. Making covers ahead of time waits for that. */
+    val busy = MutableStateFlow(false)
+    private var making: Job? = null
+    private var made: List<String> = emptyList()
+
+    /** Makes the covers of comics on this device before anyone scrolls to them, titles first. */
+    fun makeCovers(library: Library) {
+        val local = library.titles.filter { it.source == SourceKind.LOCAL }
+        val order = local.map { it.cover } + local.flatMap { it.issues.drop(1) }
+        val keys = order.map { it.cacheKey }
+        if (keys == made) return
+        made = keys; making?.cancel()
+        making = scope.launch {
+            delay(1200) // the covers on screen go first
+            for (i in order) { busy.first { !it }; try { if (!comics.hasCover(i)) comics.cover(i, Priority.BACKGROUND) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
+        }
+    }
+
+    private var scanning: Job? = null
+
+    /** Looks for comics added to, or deleted from, the folders on this device. */
+    private fun rescanFolders() {
+        if (scanning?.isActive == true) return
+        scanning = scope.launch { for (r in store.rootsNow()) runCatching { platform.folders.list(r.location)?.let { store.putFolder(r, it, chosen = false) } } }
+    }
+
+    /** Adds a folder from this device. Returns how many comics it holds. */
+    suspend fun addFolder(root: LocalRoot): Int {
+        scanning?.join()
+        val entries = platform.folders.list(root.location) ?: throw Exception("This folder can't be opened")
+        if (entries.isNotEmpty()) store.putFolder(root, entries, chosen = true)
+        return entries.size
+    }
 
     fun sync(): Job {
         syncing?.takeIf { it.isActive }?.let { return it }

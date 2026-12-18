@@ -36,6 +36,8 @@ import app.fukreader.engine.library.OfflineState
 import app.fukreader.engine.library.SourceKind
 import app.fukreader.engine.library.Title
 import app.fukreader.ui.app.AppModel
+import app.fukreader.ui.app.Ask
+import app.fukreader.ui.app.Picking
 import app.fukreader.ui.app.hero
 import app.fukreader.ui.design.*
 import app.fukreader.ui.library.Cover
@@ -48,14 +50,17 @@ fun SeriesScreen(model: AppModel, titleId: String, wide: Boolean, top: Dp, botto
     // Keep showing the title while it animates away after being removed.
     var last by remember { mutableStateOf<Title?>(null) }
     val title = model.library.title(titleId)?.also { last = it } ?: last ?: return
+    if (model.library.title(titleId) == null) androidx.compose.runtime.LaunchedEffect(Unit) { if (model.screen == app.fukreader.ui.app.Screen.Series(titleId)) model.back() }
     var newest by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(title.next.id) { model.engine.comics.prepare(title.next) }
     val shown = app.fukreader.ui.motion.rampUp(title.issues.size)
     val issues = remember(title, newest, shown) { (if (newest) title.issues.reversed() else title.issues).take(shown) }
+    if (model.picking == Picking.ISSUES) androidx.compose.runtime.SideEffect { model.pickable = title.issues.map { it.id } }
     if (wide) Wide(model, title, issues, newest) { newest = !newest } else Phone(model, title, issues, newest, top, bottom) { newest = !newest }
 }
 
 private fun continueText(t: Title, page: Boolean): String {
-    val n = t.next; val number = n.number ?: n.label
+    val n = t.next; val number = n.short
     return when { n.isReading -> "Continue $number" + if (page) " · p.${n.position!!.page + 1}" else ""; t.isFinished -> "Read again"; else -> "Read $number" }
 }
 
@@ -63,13 +68,14 @@ private fun continueText(t: Title, page: Boolean): String {
 private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, top: Dp, bottom: Dp, flip: () -> Unit) {
     val tint by animateColorAsState(model.covers.tint(t.cover), Motion.fade(400))
     var menu by remember { mutableStateOf(false) }
+    val mixed = t.issues.any { it.short == it.label }; val place = remember(t) { t.issues.withIndex().associate { it.value.id to it.index + 1 } }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().background(tint).halftone().padding(start = 20.dp, end = 20.dp, top = top + 8.dp, bottom = 20.dp), Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 IconBox(Glyphs.Back, "Back to library", { model.back() }, background = Ink.Background); IconBox(if (menu) Glyphs.Close else Glyphs.More, "More options", { menu = !menu }, background = Ink.Background)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
-                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 6.dp).shadow(14.dp, RoundedCornerShape(6.dp)).size(96.dp, 144.dp), 6.dp, coverText(t.name), 18, 9.dp, tinted = true)
+                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 6.dp, t.cover).shadow(14.dp, RoundedCornerShape(6.dp)).size(96.dp, 144.dp), 6.dp, coverText(t.name), 18, 9.dp, tinted = true)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Display(t.name, if (t.name.length > 22) 24 else 30, Ink.Background, lineHeight = 1f, maxLines = 3)
                     Label("${plural(t.issues.size, "issue")} · ${formatBytes(t.size)} · ${t.readCount} read", 13, 600, Ink.Background, tabular = true)
@@ -82,11 +88,12 @@ private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolea
         androidx.compose.animation.AnimatedVisibility(menu) {
             Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), Arrangement.spacedBy(10.dp)) {
                 FilledButton(if (t.isFinished) "Mark unread" else "Mark all read", { model.markRead(t.issues, !t.isFinished); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
-                if (t.source == SourceKind.LOCAL) FilledButton("Remove from shelf", { model.act { model.engine.store.removeLocal(t.issues.map { it.id }) }; model.back() }, Modifier.weight(1f), Ink.Surface, Ink.Hot, 44.dp, 12.dp, 13, 600)
-                else if (t.issues.any { it.offline != OfflineState.NONE }) FilledButton("Remove downloads", { model.removeDownload(t.issues); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
+                FilledButton("Remove title", { menu = false; model.ask = Ask.Titles(listOf(t)) }, Modifier.weight(1f), Ink.Surface, Ink.Hot, 44.dp, 12.dp, 13, 600)
+                if (t.issues.any { it.offline != OfflineState.NONE }) FilledButton("Remove downloads", { model.removeDownload(t.issues); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
             }
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 24.dp)) {
+        val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list)
+        LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + if (model.picking != null) 150.dp else 24.dp)) {
             item("go") {
                 Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
                     FilledButton(continueText(t, true), { model.read(t.next, "title-" + t.id) }, Modifier.weight(1f), Ink.Paper, height = 50.dp, size = 15) { Icon(Glyphs.Play, 16.dp, Ink.Background) }
@@ -95,17 +102,20 @@ private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolea
             }
             item("head") {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Label("All issues", 17, 700)
+                    Label("All issues", 17, 700, modifier = Modifier.weight(1f)); SelectIssues(model); Gap(16.dp)
                     Row(Modifier.press(flip).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Label(if (newest) "Newest first" else "Issue order", 13, color = Ink.Soft); Icon(Glyphs.Sort, 14.dp, Ink.Soft) }
                 }
             }
-            items(issues, key = { it.id }) { i ->
+            items(issues, key = { it.id }, contentType = { "issue" }) { i ->
                 Column(Modifier.animateItem(placementSpec = Motion.smooth())) {
-                    Row(Modifier.press({ model.read(i, "issue-" + i.id) }, i.longLabel).fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                        Cover(model.covers, i, Modifier.hero("issue-" + i.id, 4.dp).size(40.dp, 60.dp), 4.dp, i.number, 11, 4.dp, if (i.isRead) .55f else 1f)
+                    val choosing = model.picking == Picking.ISSUES; val on = choosing && i.id in model.picked
+                    Row(Modifier.press({ if (choosing) model.pick(Picking.ISSUES, i.id) else model.read(i, "issue-" + i.id) }, i.longLabel + if (on) ", selected" else "", onHold = { model.pick(Picking.ISSUES, i.id) }).fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                        if (choosing) CheckMark(on)
+                        Cover(model.covers, i, Modifier.hero("issue-" + i.id, 4.dp, i).size(40.dp, 60.dp), 4.dp, i.number, 11, 4.dp, if (i.isRead) .55f else 1f, row = true)
                         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                            Label(i.label, 15, 600, maxLines = 1)
-                            Label(listOfNotNull(i.fileName, i.pageCount?.let { "$it pp" }, formatBytes(i.size)).joinToString(" · "), 12, color = Ink.Muted, maxLines = 1)
+                            Label(i.label, 15, 600, maxLines = 2, lineHeight = 1.2f)
+                            // In a story arc the place in the reading order says more than the file name.
+                            Label(listOfNotNull(if (mixed) "${place[i.id]} of ${t.issues.size}" else i.fileName, i.pageCount?.let { "$it pp" }, formatBytes(i.size)).joinToString(" · "), 12, color = Ink.Muted, maxLines = 1)
                         }
                         OfflineMark(model, i, hideCloud = true)
                         val (text, bg, fg) = when { i.isRead -> Triple("Read", Ink.Line, Ink.Muted); i.isReading -> Triple("${(i.fraction * 100).toInt()}%", Ink.Accent, Ink.Background); i.isNew -> Triple("NEW", Ink.Hot, Ink.Background); else -> Triple("Unread", Color.Transparent, Ink.Soft) }
@@ -117,6 +127,9 @@ private fun Phone(model: AppModel, t: Title, issues: List<Issue>, newest: Boolea
         }
     }
 }
+
+@Composable
+private fun SelectIssues(model: AppModel) = Label(if (model.picking == Picking.ISSUES) "Done" else "Select", 13, 600, Ink.Accent, Modifier.press({ if (model.picking == Picking.ISSUES) model.stopPicking() else model.pick(Picking.ISSUES) }).padding(vertical = 6.dp))
 
 @Composable
 private fun DownloadAll(model: AppModel, t: Title) {
@@ -155,16 +168,19 @@ fun OfflineMark(model: AppModel, i: Issue, hideCloud: Boolean = false) {
 private fun Wide(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean, flip: () -> Unit) = Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().height(56.dp).then(app.fukreader.ui.app.LocalWindowDrag.current).padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Row(Modifier.press({ model.back() }, "Back to all titles", shape = RoundedCornerShape(8.dp)).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Glyphs.Back, 14.dp, Ink.Muted, 2.4f); Label("All titles", 13, color = Ink.Muted) }
-        Label("/", 13, color = Ink.Faint); Label(t.name, 13, 700, maxLines = 1)
+        Label("/", 13, color = Ink.Faint); Label(t.name, 13, 700, modifier = Modifier.weight(1f), maxLines = 1)
+        SelectIssues(model); Gap(8.dp); Label("Remove title", 13, 600, Ink.Hot, Modifier.press({ model.ask = Ask.Titles(listOf(t)) }).padding(vertical = 6.dp))
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp)) {
+    val mixed = t.issues.any { it.short == it.label }; val a = if (mixed) 27f else 18f; val c = if (mixed) 17f else 26f
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list)
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(24.dp, 24.dp, 24.dp, if (model.picking != null) 150.dp else 24.dp)) {
         item("head") {
             Row(Modifier.padding(bottom = 20.dp), Arrangement.spacedBy(24.dp), Alignment.Bottom) {
-                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 8.dp).shadow(16.dp, RoundedCornerShape(8.dp)).size(128.dp, 192.dp), 8.dp, coverText(t.name), 24, 12.dp, tinted = true)
+                Cover(model.covers, t.cover, Modifier.hero("title-" + t.id, 8.dp, t.cover).shadow(16.dp, RoundedCornerShape(8.dp)).size(128.dp, 192.dp), 8.dp, coverText(t.name), 24, 12.dp, tinted = true)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
                     Label(if (t.source == SourceKind.DRIVE) "TITLE · GOOGLE DRIVE" else "TITLE · ${model.host.deviceName.uppercase()}", 12, 700, Ink.Accent, tracking = 1f)
-                    Display(t.name, if (t.name.length > 20) 32 else 44, lineHeight = 1f, maxLines = 2)
+                    Display(t.name, if (t.name.length > 20) 30 else 44, lineHeight = 1f, maxLines = 3)
                     Label("${plural(t.issues.size, "issue")} · ${formatBytes(t.size)} · ${t.readCount} read" + if (t.newCount > 0) " · ${t.newCount} new since last sync" else "", 14, color = Ink.Body, tabular = true)
                     Label(t.path, 12, color = Ink.Dim, maxLines = 1)
                 }
@@ -175,23 +191,25 @@ private fun Wide(model: AppModel, t: Title, issues: List<Issue>, newest: Boolean
                         FilledButton(if (busy.isNotEmpty()) "Stop" else if (left.isEmpty()) "Downloaded" else "Download all", { if (busy.isNotEmpty()) model.removeDownload(busy) else model.download(left) }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp) {
                             if (busy.isNotEmpty()) Ring((t.issues.size - left.size + left.sumOf { (model.downloading[it.id] ?: 0f).toDouble() }.toFloat()) / t.issues.size, 14.dp) else Icon(if (left.isEmpty()) Glyphs.Check else Glyphs.Download, 14.dp, if (left.isEmpty()) Ink.Green else Ink.Paper)
                         }
-                    } else FilledButton("Remove from shelf", { model.act { model.engine.store.removeLocal(t.issues.map { it.id }) }; model.back() }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp)
+                    }
                     FilledButton(if (t.isFinished) "Mark unread" else "Mark all read", { model.markRead(t.issues, !t.isFinished) }, color = Ink.Surface, ink = Ink.Paper, height = 40.dp, corner = 10.dp, size = 14, weight = 600, pad = 16.dp)
                 }
             }
         }
         item("columns") {
             Cells(34.dp) {
-                Row(Modifier.weight(18f).press(flip), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Head("ISSUE"); Icon(Glyphs.Sort, 11.dp, if (newest) Ink.Accent else Ink.Dim) }
-                Head("FILE", 26f); Head("PAGES", 8f, TextAlign.End); Head("SIZE", 10f, TextAlign.End); Head("ADDED", 11f); Head("PROGRESS", 19f); Head("OFFLINE", 8f, TextAlign.Center)
+                Row(Modifier.weight(a).press(flip), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Head("ISSUE"); Icon(Glyphs.Sort, 11.dp, if (newest) Ink.Accent else Ink.Dim) }
+                Head("FILE", c); Head("PAGES", 8f, TextAlign.End); Head("SIZE", 10f, TextAlign.End); Head("ADDED", 11f); Head("PROGRESS", 19f); Head("OFFLINE", 8f, TextAlign.Center)
             }
         }
-        items(issues, key = { it.id }) { i ->
-            Cells(44.dp, Modifier.animateItem(placementSpec = Motion.smooth()).press({ model.read(i, "issue-" + i.id) }, i.longLabel, lift = 1f, shape = RoundedCornerShape(6.dp)).rowHover(i.isReading)) {
-                Row(Modifier.weight(18f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Cover(model.covers, i, Modifier.hero("issue-" + i.id, 3.dp).size(24.dp, 36.dp), 3.dp, dim = if (i.isRead) .55f else 1f); Label(i.label, 13, 600, maxLines = 1)
+        items(issues, key = { it.id }, contentType = { "issue" }) { i ->
+            val choosing = model.picking == Picking.ISSUES; val on = choosing && i.id in model.picked
+            Cells(44.dp, Modifier.animateItem(placementSpec = Motion.smooth()).press({ if (choosing) model.pick(Picking.ISSUES, i.id) else model.read(i, "issue-" + i.id) }, i.longLabel + if (on) ", selected" else "", shape = RoundedCornerShape(6.dp), onHold = { model.pick(Picking.ISSUES, i.id) }).rowHover(i.isReading || on)) {
+                Row(Modifier.weight(a), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    if (choosing) CheckMark(on)
+                    Cover(model.covers, i, Modifier.hero("issue-" + i.id, 3.dp, i).size(24.dp, 36.dp), 3.dp, dim = if (i.isRead) .55f else 1f, row = true); Label(i.label, 13, 600, maxLines = 1)
                 }
-                Label(i.fileName, 13, 500, Ink.Muted, Modifier.weight(26f), maxLines = 1); Label(i.pageCount?.toString() ?: "–", 13, 500, modifier = Modifier.weight(8f), align = TextAlign.End, tabular = true)
+                Label(i.fileName, 13, 500, Ink.Muted, Modifier.weight(c), maxLines = 1); Label(i.pageCount?.toString() ?: "–", 13, 500, modifier = Modifier.weight(8f), align = TextAlign.End, tabular = true)
                 Label(formatBytes(i.size), 13, 500, Ink.Muted, Modifier.weight(10f), align = TextAlign.End, tabular = true); Label(shortDate(i.added), 13, 500, Ink.Muted, Modifier.weight(11f), maxLines = 1)
                 Row(Modifier.weight(19f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     when {

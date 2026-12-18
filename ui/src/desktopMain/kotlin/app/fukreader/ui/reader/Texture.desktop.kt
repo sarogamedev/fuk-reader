@@ -69,6 +69,7 @@ actual class CurlProgram {
         builder.uniform("radius", frame.pose.radius); builder.uniform("twoSided", if (frame.twoSided) 1f else 0f)
         builder.uniform("mirrored", if (frame.mirrored) 1f else 0f); builder.uniform("spine", if (frame.spine) 1f else 0f)
         builder.uniform("width", scope.size.width)
+        builder.uniform("base", if (frame.left) 1f else 0f, if (frame.right) 1f else 0f)
         val shader = builder.makeShader()
         paint.shader = shader
         scope.drawIntoCanvas { it.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(scope.size.width, scope.size.height), paint) }

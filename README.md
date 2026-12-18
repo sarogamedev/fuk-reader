@@ -1,6 +1,6 @@
 # FU#K READER
 
-A `.cbz` reader for macOS and Android that streams from Google Drive. One Kotlin codebase.
+A `.cbz` and `.cbr` reader for macOS and Android. It streams from Google Drive and reads folders on the device. One Kotlin codebase.
 
 First time? Follow [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md). The code is explained in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -31,6 +31,12 @@ devtools/build/install/devtools/bin/devtools samples samples ui/src/commonMain/c
 devtools/build/install/devtools/bin/devtools serve samples
 ```
 
-**Mac shortcuts:** ← → turn pages · Space next · F full screen · B bookmark · + − 0 zoom · ⌘F search · ⌘O open files · ⌘R sync · Esc back.
+**Folders:** every folder you add becomes a title, or one title per subfolder. Folders are checked for new issues each time the app opens. Removing a title or issue only takes it off the shelf; files are never deleted.
+
+**Testing with your own comics:** `FUK_COMICS=/path/to/folder ./gradlew :engine:desktopTest :ui:desktopTest --tests '*RealFolder*'`
+
+**Mac shortcuts:** ← → turn pages · Space next · F full screen · B bookmark · + − 0 zoom · ⌘F search · ⌘O add comics · ⌘R sync · Esc back.
+
+Reading `.cbr` uses [junrar](https://github.com/junrar/junrar), under the UnRar licence: it may not be used to make a RAR-compatible archiver.
 
 Fonts: Archivo Black and Inter, both under the SIL Open Font License.

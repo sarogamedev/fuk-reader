@@ -25,7 +25,7 @@ kotlin {
         // Code shared by the two JVM-family platforms (zlib, OkHttp).
         val jvmShared by creating {
             dependsOn(commonMain.get())
-            dependencies { implementation(libs.ktor.client.okhttp) }
+            dependencies { implementation(libs.ktor.client.okhttp); implementation(libs.junrar) }
         }
         val desktopMain by getting {
             dependsOn(jvmShared)

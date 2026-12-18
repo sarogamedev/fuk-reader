@@ -1,5 +1,8 @@
 package app.fukreader.ui.platform
 
+import java.nio.ByteBuffer
+import android.os.Build
+import android.graphics.ImageDecoder
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -51,7 +54,19 @@ import java.io.ByteArrayOutputStream
 
 actual val isDesktop = false
 
-actual fun decodeBitmap(bytes: ByteArray): ImageBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+actual fun decodeBitmap(bytes: ByteArray, width: Int, pixels: Boolean): ImageBitmap {
+    if (Build.VERSION.SDK_INT >= 28) runCatching {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, info, _ ->
+            val w = info.size.width; val h = info.size.height
+            if (width in 1 until w) d.setTargetSize(width, (h.toLong() * width / w).toInt().coerceAtLeast(1))
+            // Large pictures go to the GPU from here, not while a frame is being drawn.
+            d.allocator = if (pixels || width in 1..256) ImageDecoder.ALLOCATOR_SOFTWARE else ImageDecoder.ALLOCATOR_HARDWARE
+        }.also { if (!pixels) it.prepareToDraw() }.asImageBitmap()
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+    var sample = 1; if (width > 0) while (bounds.outWidth / (sample * 2) >= width) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }).asImageBitmap()
+}
 
 actual fun shrinkImage(bytes: ByteArray, width: Int): ByteArray {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

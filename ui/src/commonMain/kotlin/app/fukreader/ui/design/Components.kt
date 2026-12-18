@@ -1,10 +1,12 @@
 package app.fukreader.ui.design
 
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -41,6 +43,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,19 +61,30 @@ import app.fukreader.ui.motion.Motion
 import app.fukreader.ui.motion.PressFeedback
 import kotlin.math.roundToInt
 
-/** Clickable that gives under the finger, lifts under the pointer and shows keyboard focus. */
-fun Modifier.press(onClick: () -> Unit, label: String? = null, role: Role = Role.Button, shape: Shape = PressShape, lift: Float = 1f, enabled: Boolean = true): Modifier =
-    clickable(null, PressFeedback(lift, shape), enabled = enabled, role = role, onClick = onClick).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
+/** Clickable that gives under the finger, lifts under the pointer and shows keyboard focus. [onHold] also answers a right click. */
+fun Modifier.press(onClick: () -> Unit, label: String? = null, role: Role = Role.Button, shape: Shape = PressShape, lift: Float = 1f, enabled: Boolean = true, onHold: (() -> Unit)? = null): Modifier =
+    (if (onHold == null) clickable(null, PressFeedback(lift, shape), enabled = enabled, role = role, onClick = onClick)
+    else pointerInput(onHold) {
+        awaitPointerEventScope { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed) { e.changes.forEach { it.consume() }; onHold() } } }
+    }.combinedClickable(null, PressFeedback(lift, shape), enabled = enabled, role = role, onLongClick = onHold, onClick = onClick))
+        .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
 
 private val PressShape = RoundedCornerShape(12.dp)
 
 /** The design's halftone dots: radius 1.1 on a grid of [step]. */
-fun Modifier.halftone(step: Dp = 6.dp, strength: Float = .28f): Modifier = drawWithCache {
+fun Modifier.halftone(step: Dp = 6.dp, strength: Float = .28f): Modifier = drawBehind { halftone(step, strength) }
+
+private val tiles = HashMap<Pair<Int, Float>, ShaderBrush>()
+
+/** One small tile is shared by every cover in the app. */
+fun DrawScope.halftone(step: Dp = 6.dp, strength: Float = .28f, alpha: Float = 1f) {
     val cell = step.toPx().roundToInt().coerceAtLeast(2)
-    val tile = ImageBitmap(cell, cell)
-    Canvas(tile).drawCircle(Offset(cell / 2f, cell / 2f), 1.25.dp.toPx(), Paint().apply { color = Color.Black.copy(alpha = strength); isAntiAlias = true })
-    val brush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
-    onDrawWithContent { drawRect(brush); drawContent() }
+    val brush = tiles.getOrPut(cell to strength) {
+        val tile = ImageBitmap(cell, cell)
+        Canvas(tile).drawCircle(Offset(cell / 2f, cell / 2f), 1.25.dp.toPx(), Paint().apply { color = Color.Black.copy(alpha = strength); isAntiAlias = true })
+        ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    }
+    drawRect(brush, alpha = alpha)
 }
 
 @Composable

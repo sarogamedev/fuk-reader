@@ -50,8 +50,7 @@ fun Sidebar(model: AppModel, modifier: Modifier = Modifier) = Row(modifier.fillM
             Label("SOURCES", 11, 700, Ink.Dim, Modifier.padding(horizontal = 8.dp), tracking = 1f)
             if (model.rootPath != null) DriveCard(model)
             Link(Glyphs.Screen, "On ${model.host.deviceName}", here == Screen.Local, Ink.Soft) { model.tab(Screen.Local) }
-            if (model.rootPath == null) Link(Glyphs.Plus, "Add source", false, Ink.Muted) { model.connect() }
-            else Link(Glyphs.Plus, "Add files", false, Ink.Muted) { model.openLocal() }
+            Link(Glyphs.Plus, "Add comics", false, Ink.Muted) { model.adding = true }
         }
         Spacer(Modifier.weight(1f))
         Link(Glyphs.Settings, "Settings", here == Screen.Settings, Ink.Soft) { model.tab(Screen.Settings) }
@@ -80,7 +79,7 @@ private fun DriveCard(model: AppModel) = Column(Modifier.fillMaxWidth().clip(Rou
         DriveMark(16.dp); Label("Google Drive", 13, 600, modifier = Modifier.weight(1f))
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (failed != null || !model.signedIn) Ink.Hot else Ink.Green))
     }
-    Label("${model.rootPath}\n${issues.size} .cbz · ${formatBytes(issues.sumOf { it.size })} · ${syncText(model).replaceFirstChar { it.lowercase() }}", 12, color = Ink.Muted, lineHeight = 1.4f)
+    Label("${model.rootPath}\n${plural(issues.size, "comic")} · ${formatBytes(issues.sumOf { it.size })} · ${syncText(model).replaceFirstChar { it.lowercase() }}", 12, color = Ink.Muted, lineHeight = 1.4f)
     if (!model.signedIn || failed?.signIn == true) Label("Sign in again", 12, 600, Ink.Hot, Modifier.press({ model.connect { model.syncNow() } }))
     else Label("Change folder…", 12, 600, Ink.Accent, Modifier.press({ model.open(Screen.Folders) }))
 }

@@ -3,9 +3,23 @@ package app.fukreader.ui.reader
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 private const val TAU2 = PI.toFloat()
+
+/** How much of [sheet] lies beyond the fold, 0..1. For tests. */
+fun foldedShare(sheet: Rect, pose: CurlPose, steps: Int = 120): Float {
+    var n = 0
+    for (i in 0 until steps) for (j in 0 until steps) {
+        val p = Offset(sheet.left + sheet.width * (i + .5f) / steps, sheet.top + sheet.height * (j + .5f) / steps) - pose.axis
+        if (p.x * pose.dir.x + p.y * pose.dir.y > 0) n++
+    }
+    return n / (steps * steps).toFloat()
+}
 
 /**
  * Works out the fold for a sheet grabbed at [grab] on its free edge and now held at [finger].
@@ -16,7 +30,11 @@ fun curlPose(sheet: Rect, grab: Offset, finger: Offset): CurlPose {
     val pull = grab - f
     val distance = pull.getDistance()
     if (distance < .5f) return CurlPose(Offset(sheet.right + sheet.width, sheet.top), Offset(1f, 0f), 0f)
-    val dir = pull / distance
+    // Paper can't fold a large corner over from a short pull: the shorter the pull, the closer the fold stays to upright.
+    // Without this a page let go at an angle keeps a corner folded until its very last frame, then snaps flat.
+    val steepest = atan(distance / (sheet.width * .12f))
+    val angle = atan2(pull.y, pull.x).coerceIn(-steepest, steepest)
+    val dir = Offset(cos(angle), sin(angle))
     val left = (f.x - (2 * sheet.left - sheet.right)).coerceAtLeast(0f) // how far from lying flat on the other side
     val radius = min(min(sheet.width * .115f, distance / TAU2), left * .24f)
     val x = (TAU2 * radius - distance) / 2
@@ -52,6 +70,7 @@ uniform float twoSided;
 uniform float mirrored;
 uniform float spine;
 uniform float width;
+uniform float2 base;
 """,
     )
     names.forEach {
@@ -73,6 +92,8 @@ half4 over(half4 a, half4 b) { return a + b * (1 - a.a); }
 half4 cur(float2 p) { float2 q = real(p); return over(t_curA(q), t_curB(q)); }
 half4 nxt(float2 p) { float2 q = real(p); return over(t_nxtA(q), t_nxtB(q)); }
 half4 dim(half4 c, float k) { return half4(c.rgb * half(k), c.a); }
+// A shadow falls on whatever is below, even if that was drawn earlier.
+half4 shade(half4 c, float k) { return half4(c.rgb * half(k), half(1.0 - k) + c.a * half(k)); }
 
 float box(float2 p, float4 r) {
     float2 c = (r.xy + r.zw) * 0.5;
@@ -99,14 +120,14 @@ half4 main(float2 frag) {
     bool beyond = x > 0 && p.x >= sheet.x;
     if (!beyond) {
         col = cur(p);
-        if (p.x < sheet.x && twoSided < 0.5) col = half4(0);
+        if (p.x < sheet.x && (twoSided < 0.5 || base.x < 0.5)) col = half4(0);
         // Areas the old page did not cover.
-        if (col.a < 0.5 && p.x >= sheet.x) col = nxt(p) * half(smoothstep(sheet.z, sheet.x, axis.x));
+        if (col.a < 0.5 && p.x >= sheet.x) col = nxt(p) * half(smoothstep(sheet.z, sheet.x, axis.x) * base.y);
     } else {
-        col = nxt(p);
+        col = nxt(p) * half(base.y);
         float gone = max(x - r, 0.0);
         float lift = clamp(r / (w * 0.05), 0.0, 1.0);
-        col = dim(col, 1.0 - lift * (0.52 * exp(-gone / (w * 0.028)) + 0.20 * exp(-gone / (w * 0.14))));
+        col = shade(col, 1.0 - lift * (0.52 * exp(-gone / (w * 0.028)) + 0.20 * exp(-gone / (w * 0.14))));
     }
 
     col = dim(col, valley(p.x));
@@ -152,7 +173,7 @@ half4 main(float2 frag) {
         } else {
             // Its shadow on whatever is below.
             float h = clamp(r / (w * 0.05), 0.0, 1.0);
-            col = dim(col, 1.0 - h * 0.42 * exp(-d / (w * 0.030)));
+            col = shade(col, 1.0 - h * 0.42 * exp(-d / (w * 0.030)));
         }
     }
     return col;

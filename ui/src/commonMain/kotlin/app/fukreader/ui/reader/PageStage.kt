@@ -1,5 +1,6 @@
 package app.fukreader.ui.reader
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -50,14 +51,13 @@ private class Detail(val page: Int, val region: Rect, val texture: Texture)
 
 /** The pages themselves: draws the book and turns touches, clicks and trackpad swipes into page turns. */
 @Composable
-fun PageStage(state: ReaderState, margin: StageMargin, settledMargin: StageMargin, onTapCentre: () -> Unit, modifier: Modifier = Modifier) {
+fun PageStage(state: ReaderState, settledMargin: StageMargin, onTapCentre: () -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val program = remember { if (curlSupported) CurlProgram() else null }
     val warmed = remember { HashSet<Texture>() }
     val arrivals = remember { mutableStateMapOf<Int, Animatable<Float, *>>() }
     var details by remember { mutableStateOf<List<Detail>>(emptyList()) }
     val tapCentre by rememberUpdatedState(onTapCentre)
-    state.margin = margin
 
     LaunchedEffect(state, settledMargin) {
         snapshotFlow { state.stage }.collectLatest {
@@ -66,7 +66,7 @@ fun PageStage(state: ReaderState, margin: StageMargin, settledMargin: StageMargi
         }
     }
     LaunchedEffect(state) {
-        snapshotFlow { listOf(state.page, state.two, state.fit, state.settled, state.style, state.spreads, state.turn) }.collect { state.track() }
+        snapshotFlow { listOf(state.page, state.two, state.fit, state.settled, state.style, state.spreads, state.turns.toList()) }.collect { state.track() }
     }
     // A page that arrives while it is being looked at fades in over its halftone tile.
     LaunchedEffect(state) {
@@ -79,11 +79,11 @@ fun PageStage(state: ReaderState, margin: StageMargin, settledMargin: StageMargi
     }
     // Zoomed in and holding still: fetch the visible part in full detail.
     LaunchedEffect(state) {
-        snapshotFlow { Triple(state.zoom, state.pan, state.page) to (state.stage to state.turn) }.collectLatest { (view, rest) ->
+        snapshotFlow { Triple(state.zoom, state.pan, state.page) to (state.stage to state.turning) }.collectLatest { (view, rest) ->
             if (details.any { it.page !in state.spread.pages }) details = emptyList()
             if (view.first < 1.12f && state.fit != Fit.WIDTH) { details = emptyList(); return@collectLatest }
             delay(140)
-            if (rest.second != null) return@collectLatest
+            if (rest.second) return@collectLatest
             val screen = Rect(Offset.Zero, state.stage)
             details = state.placedRects().mapNotNull { (p, r) ->
                 val t = state.textures.ready[p] ?: return@mapNotNull null
@@ -102,13 +102,14 @@ fun PageStage(state: ReaderState, margin: StageMargin, settledMargin: StageMargi
     ) {
         Canvas(Modifier.fillMaxSize()) {
             if (size.minDimension <= 0) return@Canvas
-            warm(state, warmed)
-            val t = state.turn
-            if (t == null) drawStill(state, program, details) else drawTurn(state, t, program)
+            warm(state, warmed, program)
+            val still = !state.turning
+            if (still) drawStill(state, program, details) else drawTurns(state, program)
             // Halftone tiles fading away as pages arrive.
-            if (t == null) for ((p, r) in state.placedRects()) arrivals[p]?.let { if (p in state.textures.ready) drawTexture(PageTextures.blank(p), r, 1f - it.value as Float) }
+            if (still) for ((p, r) in state.placedRects()) arrivals[p]?.let { if (p in state.textures.ready) drawTexture(PageTextures.blank(p), r, 1f - it.value as Float) }
         }
-        if (state.turn == null) LoadingDots(state)
+        val waiting by remember(state) { derivedStateOf { !state.turning && state.spread.pages.any { it !in state.textures.ready } } }
+        if (waiting) LoadingDots(state)
     }
 }
 
@@ -147,28 +148,47 @@ private fun DrawScope.drawStill(state: ReaderState, program: CurlProgram?, detai
     }
 }
 
-private fun DrawScope.drawTurn(state: ReaderState, t: Turn, program: CurlProgram?) {
-    val spreads = state.spreads
-    val front = spreads.getOrNull(t.front) ?: return; val under = spreads.getOrNull(t.under) ?: return
+private fun DrawScope.drawTurns(state: ReaderState, program: CurlProgram?) {
+    val s = state.spreads; val turns = state.turns
+    if (turns.any { it.front !in s.indices || it.under !in s.indices }) return
+    if (program == null || state.style != TurnStyle.CURL) return drawSlides(state)
     val lay = state.layout; val aspect = state.textures::aspect
-    val shift = lay.shiftAt(front, under, t.progress, aspect)
-    val a = lay.lay(front, shift, aspect); val b = lay.lay(under, shift, aspect)
-    if (program != null && state.style == TurnStyle.CURL) {
-        val sheet = lay.sheet(a, b)
+    // The book slides over as its cover opens; every sheet in the air moves along.
+    var shift = lay.shift(s[turns[0].front], aspect)
+    for (t in turns) shift += (lay.shift(s[t.under], aspect) - lay.shift(s[t.front], aspect)) * t.progress
+    var spine = 0f
+    fun draw(i: Int) {
+        val t = turns[i]; val a = lay.lay(s[t.front], shift, aspect); val b = lay.lay(s[t.under], shift, aspect)
+        val sheet = lay.sheet(a, b); spine = sheet.left
         val grab = Offset(sheet.right, sheet.top + sheet.height * t.grabY)
         val held = Offset(sheet.left + sheet.width * t.held.x, sheet.top + sheet.height * t.held.y)
-        program.draw(this, CurlFrame(state.scene(front, a), state.scene(under, b), sheet, curlPose(sheet, grab, held), state.two, state.rtl, state.two))
-    } else drawSlide(state, t, front, under)
+        program.draw(this, CurlFrame(state.scene(s[t.front], a), state.scene(s[t.under], b), sheet, curlPose(sheet, grab, held), state.two, state.rtl, state.two, left = i == 0, right = i == turns.lastIndex))
+    }
+    if (turns.size == 1) return draw(0)
+    // On the right the first page lies on top; once turned, the last one does.
+    if (!state.two) return turns.indices.reversed().forEach(::draw)
+    val b = lay.lay(s[turns[0].front], shift, aspect); spine = b.spineX
+    val x = if (state.rtl) size.width - spine else spine
+    val (left, right) = (Rect(0f, 0f, x, size.height) to Rect(x, 0f, size.width, size.height)).let { if (state.rtl) it.second to it.first else it }
+    clipRect(left.left, left.top, left.right, left.bottom) { turns.indices.forEach(::draw) }
+    clipRect(right.left, right.top, right.right, right.bottom) { turns.indices.reversed().forEach(::draw) }
 }
 
-/** Depth slide: the page glides off while the next one rises from the dark behind it. */
-private fun DrawScope.drawSlide(state: ReaderState, t: Turn, front: Spread, under: Spread) {
+/** Depth slide: pages glide off in turn while the last one rises from the dark behind them. */
+private fun DrawScope.drawSlides(state: ReaderState) {
+    val s = state.spreads; val turns = state.turns
+    for (i in turns.indices.reversed()) drawSlide(state, turns[i], s[turns[i].front], s[turns[i].under], i == turns.lastIndex)
+}
+
+private fun DrawScope.drawSlide(state: ReaderState, t: Turn, front: Spread, under: Spread, deepest: Boolean) {
     val lay = state.layout; val aspect = state.textures::aspect; val p = t.progress
     val a = state.scene(front, lay.lay(front, lay.shift(front, aspect), aspect)); val b = state.scene(under, lay.lay(under, lay.shift(under, aspect), aspect))
     val c = Offset(size.width / 2, size.height / 2)
     val k = lerp(.9f, 1f, p); val drift = (if (state.rtl) -1 else 1) * size.width * .12f * (1 - p)
-    for (q in listOfNotNull(b.a, b.b)) drawTexture(q.texture, Rect((q.rect.topLeft - c) * k + c + Offset(drift, 0f), q.rect.size * k))
-    drawRect(Color.Black.copy(alpha = .62f * (1 - p)))
+    if (deepest) {
+        for (q in listOfNotNull(b.a, b.b)) drawTexture(q.texture, Rect((q.rect.topLeft - c) * k + c + Offset(drift, 0f), q.rect.size * k))
+        drawRect(Color.Black.copy(alpha = .62f * (1 - p)))
+    }
     val dx = (if (state.rtl) 1 else -1) * p * size.width
     val pages = listOfNotNull(a.a, a.b)
     val edge = pages.maxOf { it.rect.right } + dx; val left = pages.minOf { it.rect.left } + dx
@@ -180,11 +200,20 @@ private fun DrawScope.drawSlide(state: ReaderState, t: Turn, front: Spread, unde
     for (q in pages) drawTexture(q.texture, q.rect.translate(dx, 0f))
 }
 
-/** Draws a speck of each new texture, so it is already on the GPU when its page turns. One per frame. */
-private fun DrawScope.warm(state: ReaderState, warmed: HashSet<Texture>) {
+/**
+ * Draws a speck of each new texture, so it is already on the GPU when its page turns. One per frame, and hidden under the page.
+ * The first one goes through the curl shader too: compiling that takes a moment, which the first turn should not have to wait for.
+ */
+private fun DrawScope.warm(state: ReaderState, warmed: HashSet<Texture>, program: CurlProgram?) {
     val all = state.textures.ready.values
     if (warmed.size > 24) warmed.retainAll(all.toSet())
-    all.firstOrNull { it !in warmed }?.let { warmed += it; drawTexture(it, Rect(0f, 0f, 1f, 1f), .01f) }
+    val t = all.firstOrNull { it !in warmed } ?: return
+    val c = Offset(size.width / 2, size.height / 2); val first = warmed.isEmpty(); warmed += t
+    drawTexture(t, Rect(c, Size(1f, 1f)), .01f)
+    if (first && program != null) {
+        val r = Rect(Offset.Zero, size); val scene = Scene(Placed(t, r), null)
+        clipRect(c.x, c.y, c.x + 1, c.y + 1) { for (under in listOf(scene, EMPTY)) program.draw(this, CurlFrame(scene, under, r, curlPose(r, Offset(r.right, r.bottom * .8f), Offset(r.width * .2f, r.bottom * .6f)), state.two, false, state.two)) }
+    }
 }
 
 /** A halftone meter over pages that are still loading: dots swell from the bottom as bytes arrive. */
@@ -256,7 +285,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gestures
                     val sideways = abs(d.x) > abs(d.y) * .9f
                     mode = when {
                         state.zoom > 1.05f -> 2
-                        sideways || state.turn != null -> if (state.grab(ahead = sign * d.x < 0, y = ((down.position.y - sheet.top) / sheet.height).coerceIn(.04f, .96f))) 1 else 4
+                        sideways || state.turning -> if (state.grab(ahead = sign * d.x < 0, y = ((down.position.y - sheet.top) / sheet.height).coerceIn(.04f, .96f))) 1 else 4
                         state.overflows -> 2
                         else -> 4
                     }

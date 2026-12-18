@@ -32,6 +32,8 @@ class CurlFrame(
     /** The turning sheet. Its left edge is the spine. Coordinates are mirrored for right-to-left books. */
     val sheet: Rect,
     val pose: CurlPose, val twoSided: Boolean, val mirrored: Boolean, val spine: Boolean,
+    /** With several sheets in the air, only one of them draws the page lying on the left, and one the page uncovered on the right. */
+    val left: Boolean = true, val right: Boolean = true,
 )
 
 /** A fold line through [axis], perpendicular to [dir], with the paper rolled around [radius]. */

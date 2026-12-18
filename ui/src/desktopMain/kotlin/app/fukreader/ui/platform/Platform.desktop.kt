@@ -24,7 +24,13 @@ private val reduceMotion by lazy {
 @Composable actual fun deviceTilt(): State<Offset>? = null
 actual val isDesktop = true
 
-actual fun decodeBitmap(bytes: ByteArray): ImageBitmap = Image.makeFromEncoded(bytes).toComposeImageBitmap()
+actual fun decodeBitmap(bytes: ByteArray, width: Int, pixels: Boolean): ImageBitmap {
+    val image = Image.makeFromEncoded(bytes)
+    if (width <= 0 || image.width <= width) return image.toComposeImageBitmap()
+    val h = (image.height.toLong() * width / image.width).toInt().coerceAtLeast(1); val surface = Surface.makeRasterN32Premul(width, h)
+    surface.canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()), Rect.makeWH(width.toFloat(), h.toFloat()), FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), null, true)
+    return surface.makeImageSnapshot().toComposeImageBitmap()
+}
 
 actual fun shrinkImage(bytes: ByteArray, width: Int): ByteArray {
     val image = Image.makeFromEncoded(bytes)

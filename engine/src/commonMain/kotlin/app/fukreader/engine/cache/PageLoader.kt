@@ -152,7 +152,7 @@ class PageLoader(
                 chunk.copyInto(buf, fill, used, used + take); fill += take; used += take; at += take
                 if (fill == buf.size) {
                     val page = run.pages[i]
-                    try { store.write(storeKey(page), ComicArchive.extract(e, buf)) }
+                    try { store.write(storeKey(page), archive.extract(e, buf)) }
                     catch (c: CancellationException) { throw c } catch (t: Throwable) { throw SinkFailure(t) }
                     currentCoroutineContext().ensureActive()
                     states[page].value = PageState.Ready
