@@ -28,12 +28,20 @@ A `.cbz` lists its pages at the end of the file, so one request finds them all. 
 
 A `Title` is normally a folder. `Library.series` holds the same issues again, collected by comic (`Series.kt`): the series comes from the file name, or from the folder if the name is only a number. Numbers that start over in a later year make a separate run, such as "Thor (2014)" and "Thor (2015)"; a series that carries on into the next year stays whole. Issues keep their ids in both views, so positions and downloads are shared. A series is only a view: removing one removes its issues, and `Screen.Reader.within` makes "next" follow it.
 
+`SeriesFacts` asks the Grand Comics Database (comics.org, API v2) how many issues a series has. It is off until the reader turns it on, because it sends series names. Without an account the site allows 30 requests an hour, so the app counts its own, keeps every answer in `series.json`, and asks for everything a publisher started in a year once it knows the publisher: 64 series took 22 requests. Tests use `FakeComics`, never the real site; to check against it, run `./gradlew :desktopApp:run -Pmeasure=/tmp/x -Pseries=/tmp/series.json`.
+
 ## From tap to page
 
 1. `ComicArchive.open` finds every page and where it is: for a `.cbz`, from the last 64 KB of the file.
 2. `PageLoader.focus` is told where the reader is. It fetches the visible page first, alone, then the next 4 and the previous 1, then further ahead when idle. Neighbouring pages share one request. Pages left behind are cancelled.
 3. `RequestGate` allows 4 requests at once and starts nothing else while a visible page is loading.
 4. `PageTextures` decodes pages at the size they are shown, off the main thread. `PageStage` puts each on the GPU before its turn.
+
+## Covers from Drive
+
+Google takes one to two seconds to answer any request, however small, and no longer for twenty at once. So nothing may wait in line: `RarIndex.fast` looks for pages from several points of a file side by side, `Engine.indexAhead` finds the pages of the whole library in the background, and a page somebody is waiting for arrives in parts. Measure with `./gradlew :desktopApp:run -Pmeasure=/some/folder`, which uses your own Drive.
+
+A cover means downloading the first page. `firstPicture` does it in one request, reading from the start of the file until the picture is complete, if that is page 0. Files can be stored in any order, so otherwise the page list decides. The page is kept, which is why an issue whose cover has been seen opens at once. `RequestGate` lets six run side by side, and they stop and resume later when a page on screen needs the connection (`MakeWay`). `Engine.makeCovers` prepares one per title and series, and `coversAhead` the next ones in an open list; on mobile data only the latter, and fewer. The splash shows three covers that are already on the device, or doesn't appear.
 
 ## The curl
 

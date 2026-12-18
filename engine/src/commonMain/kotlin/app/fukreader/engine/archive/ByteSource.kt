@@ -23,4 +23,7 @@ suspend fun ByteSource.read(offset: Long, length: Long, priority: Priority): Byt
     return out
 }
 
+/** Thrown out of a stream by whoever is reading it, once they have what they came for. */
+class Enough : Exception()
+
 open class CorruptArchive(message: String) : Exception(message)

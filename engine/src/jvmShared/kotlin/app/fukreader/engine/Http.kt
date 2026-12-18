@@ -11,6 +11,8 @@ fun driveHttp() = HttpClient(OkHttp) {
         config {
             connectTimeout(10, TimeUnit.SECONDS); readTimeout(20, TimeUnit.SECONDS); writeTimeout(20, TimeUnit.SECONDS)
             retryOnConnectionFailure(true)
+            // Five by default. RequestGate decides what may run; this must not hold it back.
+            dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 64 })
         }
     }
 }

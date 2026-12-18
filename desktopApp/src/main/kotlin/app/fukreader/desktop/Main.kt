@@ -87,6 +87,7 @@ private class MacHost(private val window: () -> Frame?, private val state: Windo
 }
 
 fun main() {
+    System.getProperty("fukreader.measure")?.let { check(File(it)); kotlin.system.exitProcess(0) }
     System.setProperty("apple.awt.application.name", "FU#K READER"); System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua")
     System.setProperty("sun.awt.disablegrab", "true")
     val engine = createEngine(); val opened = ArrayList<File>(); var receive: ((List<File>) -> Unit)? = null

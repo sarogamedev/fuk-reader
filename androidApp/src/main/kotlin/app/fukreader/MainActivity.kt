@@ -47,6 +47,7 @@ class Session : ViewModel() {
         override val deviceName = "this device"
         override suspend fun pickComics() = activity?.pick().orEmpty()
         override suspend fun pickFolders() = activity?.pickFolder().orEmpty()
+        override fun openUrl(url: String) { activity?.runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         override suspend fun about(): String {
             val compiled = withContext(Dispatchers.IO) { runCatching { ProfileVerifier.getCompilationStatusAsync().get(3, TimeUnit.SECONDS).isCompiledWithProfile }.getOrNull() }
             return "FU#K READER ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ${activity?.display()?.refreshRate?.roundToInt() ?: "?"} Hz · compile profile: ${when (compiled) { true -> "yes"; false -> "no"; null -> "unknown" }}"

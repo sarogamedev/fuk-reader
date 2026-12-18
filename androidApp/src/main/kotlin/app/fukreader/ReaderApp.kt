@@ -37,7 +37,7 @@ class ReaderApp : Application() {
         Engine(Platform(
             AndroidSqliteDriver(ComicDb.Schema, this, "library.db"), FileSystem.SYSTEM, filesDir.toOkioPath(), cacheDir.toOkioPath(), driveHttp(), auth,
             { b, w -> shrinkImage(b, w) }, { UriByteSource(this, Uri.parse(it)) }, Dispatchers.IO, simulated ?: "https://www.googleapis.com",
-            { listTree(this, Uri.parse(it)) }, quietThreads(),
+            { listTree(this, Uri.parse(it)) }, quietThreads(), { !getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered },
         )).also { e -> e.scope.launch { e.downloads.active.filter { it }.distinctUntilChanged().collect { DownloadWorker.start(this@ReaderApp) } } }
     }
 }

@@ -1,5 +1,6 @@
 package app.fukreader.engine
 
+import app.fukreader.engine.library.holdings
 import app.fukreader.engine.library.Issue
 import app.fukreader.engine.library.IssueName
 import app.fukreader.engine.library.Library
@@ -49,6 +50,22 @@ class SeriesTest {
         // Two stories with the same numbers in the same year stay in one series; Drive and this device stay apart.
         assertEquals(4, series(title("SI", "Spider-Island 01 (2015) - A story.cbr", "Spider-Island 02 (2015) - A story.cbr", "Spider-Island 01 (2015) - B story.cbr", "Spider-Island 02 (2015) - B story.cbr"))["Spider-Island"]!!.size)
         assertEquals(2, Library(listOf(title("A", "Saga 001.cbz"), title("A", "Saga 001.cbz", source = SourceKind.DRIVE)), true).series.size)
+    }
+
+    @Test fun saysWhatIsMissing() {
+        fun of(vararg files: String) = Library(listOf(title("F", *files)), true).series.single().holdings(null)
+        of("Korvac 01 (of 04) (2015).cbr", "Korvac 03 (of 04) (2015).cbr")!!.let { assertEquals(listOf(2, 4), it.missing); assertEquals("#02, #04", it.missingText); assertEquals(false, it.complete) }
+        of("Korvac 02 (of 02).cbr", "Korvac 01 (of 02).cbr", "Korvac 00.cbr")!!.let { assertEquals(true, it.complete); assertEquals(2, it.here) }
+        of("Punisher 019 (2015).cbr", "Punisher 020 (2015).cbr", "Punisher 025 (2015).cbr")!!.let { assertEquals("#21–#24", it.missingText); assertEquals(19, it.first); assertEquals(null, it.total) }
+        of("Saga 001.cbz", "Saga 002.cbz")!!.let { assertEquals(emptyList(), it.missing); assertEquals(false, it.complete) } // more may exist
+        assertEquals(null, of("Annual.cbz")); assertEquals(null, title("F", "Saga 001.cbz").holdings(null))
+    }
+
+    @Test fun untidyNamesStayTogether() {
+        val all = title("The Immortal Hulk", "Immortal Hulk (2018) (webrip).cbr", "Immortal Hulk 000 (2020) (Digital).cbr", "Immortal Hulk 002 (2018).cbr", "Immortal Hulk 003 (2018).cbr", "Immortal Hulk 033(2020)(DCP).cbr", "Immortal Hulk 035 (2020).cbr", "ImmortalHulk034(2020)(DCP).cbr")
+        assertEquals(mapOf("Immortal Hulk" to listOf("#00", "#01", "#02", "#03", "#33", "#34", "#35")), series(all)); assertEquals("Issue #01", all.issues[0].label)
+        // But nothing is made up: a special isn't a first issue, and volumes keep their numbers.
+        assertEquals(listOf("#01", "#02", "#03", null), series(title("S", "Saga 001.cbz", "Saga 002.cbz", "Saga 003.cbz", "Saga (2012).cbz"))["Saga"]); assertEquals(listOf("#01", "#02"), series(title("One Piece", "One Piece v01.cbz", "One Piece v02.cbz"))["One Piece"])
     }
 
     @Test fun everyIssueIsThereOnce() {

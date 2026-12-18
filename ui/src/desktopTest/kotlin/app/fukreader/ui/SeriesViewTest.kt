@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 class SeriesViewTest {
     private val names = listOf(
         "001 Amazing Spider-Man 017 (2015).cbz", "002 Old Man Logan 001 (2015).cbz", "003 Amazing Spider-Man 018 (2015).cbz", "004 Ghost Racers 001 (2015).cbz", "005 Old Man Logan 002 (2015).cbz",
-        "006 Amazing Spider-Man 001 (2016).cbz", "007 Ghost Racers 002 (2015).cbz", "008 Old Man Logan 003 (2016).cbz", "009 Amazing Spider-Man 002 (2016).cbz", "010 Spider-Verse 001 (2015).cbz",
+        "006 Amazing Spider-Man 001 (2016).cbz", "007 Ghost Racers 004 (of 05) (2015).cbz", "008 Old Man Logan 003 (2016).cbz", "009 Amazing Spider-Man 002 (2016).cbz", "010 Spider-Verse 001 (of 01) (2015).cbz",
     )
     private fun folder(): File = Files.createTempDirectory("arc").toFile().also { dir ->
         val real = File(AppDriver.root, "samples/Comics").walkTopDown().filter { it.extension == "cbz" }.sortedBy { it.path }.toList()
@@ -31,6 +31,9 @@ class SeriesViewTest {
             d.on { d.model.read(logan.issues[0], "issue-" + logan.issues[0].id) }; assertEquals(logan.id, (d.on { d.model.screen } as Screen.Reader).within)
             d.until("page") { d.model.reader?.let { it.spread.first in it.textures.ready } == true }; d.run(800); d.on { d.model.reader!!.let { r -> r.go(r.count - 1) } }; d.run(1500); d.on { d.model.reader!!.next() }; d.run(900); d.shot("$tag-4next")
             val end = d.on { d.model.library.issue(logan.issues[0].id)!! }; assertTrue(end.isRead); d.on { d.model.back(); d.model.back() }; d.run(600)
+            // What is missing, with the details open.
+            val racers = d.on { d.model.shelf.single { it.name == "Ghost Racers" } }; assertEquals(listOf(2, 3, 5), d.on { d.model.holdings(racers)!!.missing }); d.on { d.model.open(Screen.Series(racers.id)) }; d.run(1400)
+            if (tag == "g") d.tap(195f, 335f) else d.tap(500f, 300f); d.run(900); d.shot("$tag-4details"); d.on { d.model.back() }; d.run(500)
             // Inside the folder: reading order, then together.
             val arc = d.on { d.model.library.titles.single() }; d.on { d.model.open(Screen.Series(arc.id)) }; d.run(1400); d.shot("$tag-5order"); d.on { d.model.bySeriesInside = true }; d.run(1400); d.shot("$tag-6together")
             assertEquals(1, d.on { d.model.library.title(arc.id)!!.readCount }) // a position is shared by both views
@@ -38,6 +41,19 @@ class SeriesViewTest {
             d.on { d.model.back(); d.model.pick(Picking.TITLES, logan.id) }; assertEquals(3, d.on { d.model.pickedIssues.size }); d.on { d.model.remove(Ask.Titles(d.model.pickedTitles)) }; d.until("removed") { d.model.library.issues.size == 7 }
             assertEquals(4, d.on { d.model.shelf.size }); assertEquals(names.size, dir.list()!!.size)
             d.on { d.model.bySeries = false }; d.until("folders") { d.model.shelf.size == 1 }
+        } finally { dir.deleteRecursively() }
+    }
+
+    /** Asking the Grand Comics Database, from the series page. */
+    @Test fun lookedUpOnline() = AppDriver(390, 844).use { d ->
+        d.comics.series = listOf(app.fukreader.devtools.FakeComics.Series(7, "Old Man Logan", 2015, 2015, 5), app.fukreader.devtools.FakeComics.Series(8, "Ghost Racers", 2015, 2015, 4), app.fukreader.devtools.FakeComics.Series(9, "Spider-Verse", 2015, null, 1, format = "ongoing series"))
+        val dir = folder()
+        try {
+            d.until("start") { d.model.screen != null }; d.folders = listOf(LocalRoot(dir.path, "Web of War")); d.on { d.model.addFolders() }; d.until("import") { d.model.library.issues.size == names.size }; d.on { d.model.bySeries = true }; d.until("series") { d.model.shelf.size == 5 }; d.run(1500)
+            val logan = d.on { d.model.shelf.single { it.name == "Old Man Logan" } }; d.on { d.model.open(Screen.Series(logan.id)) }; d.run(1400); d.shot("o-1off"); assertEquals(0, d.comics.asked.size)
+            d.on { d.model.lookUp = true }; d.until("answer") { d.model.fact(logan) != null }; d.run(700); d.tap(195f, 335f); d.run(900); d.shot("o-2found"); assertEquals(listOf(4, 5), d.on { d.model.holdings(logan)!!.missing })
+            d.until("all") { d.model.factsLeft == 0 }; d.on { d.model.back() }; d.run(900); d.shot("o-3shelf"); assertTrue(d.on { d.model.fact(d.model.shelf.first { it.name.startsWith("Amazing") })!!.found.not() })
+            d.on { d.model.tab(Screen.Settings) }; d.run(700); d.on { d.model.scroller = null }; d.shot("o-4settings")
         } finally { dir.deleteRecursively() }
     }
 

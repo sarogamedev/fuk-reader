@@ -246,6 +246,7 @@ private fun TitleTile(model: AppModel, t: Title, wide: Boolean, modifier: Modifi
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Label(t.name, if (wide) 14 else 13, 600, maxLines = 2, lineHeight = 1.2f)
             Label(plural(t.issues.size, "issue") + if (t.isFinished) " · done" else " · ${t.readCount} read", if (wide) 12 else 11, color = Ink.Muted, maxLines = 1, tabular = true)
+            model.holdings(t)?.let { HoldingsLine(it, if (wide) 12 else 11) }
         }
     }
 }
@@ -336,4 +337,10 @@ private fun WideBar(model: AppModel, title: String, onlyLocal: Boolean) = Column
         }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+}
+
+/** "All 9 here" or "2 missing". Says nothing when the files don't tell. */
+@Composable
+fun HoldingsLine(h: app.fukreader.engine.library.Holdings, size: Int, modifier: Modifier = Modifier) {
+    if (h.complete) Label(if (h.total == 1) "Complete" else "All ${h.total} here", size, 600, Ink.Green, modifier, maxLines = 1) else if (h.missing.isNotEmpty()) Label("${h.missing.size} missing", size, 600, Ink.Hot, modifier, maxLines = 1)
 }

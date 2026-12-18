@@ -1,5 +1,6 @@
 package app.fukreader.ui.app
 
+import app.fukreader.engine.library.holdings
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -77,6 +78,11 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var signedIn by mutableStateOf(engine.auth.signedIn.value); private set
     var downloading by mutableStateOf<Map<String, Float>>(emptyMap()); private set
     var query by mutableStateOf("")
+    private var facts by mutableStateOf<Map<String, app.fukreader.engine.library.Fact>>(emptyMap())
+    var factsLeft by mutableStateOf(0); private set
+    /** What is known about a series. Null if nobody has asked yet. */
+    fun fact(t: Title) = if (lookUp && t.isSeries) facts[t.factKey] else null
+    fun holdings(t: Title) = if (t.isSeries) t.holdings(fact(t)) else null
     var notice by mutableStateOf<String?>(null)
     var connecting by mutableStateOf(false); private set
     /** True while a page has the whole screen, so the system's own bars can leave too. */
@@ -107,7 +113,9 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
         scope.launch { engine.status.collect { sync = it } }
         scope.launch { engine.downloads.progress.collect { downloading = it } }
         scope.launch { engine.auth.signedIn.collect { if (it != signedIn) { signedIn = it; if (it) engine.onForeground() } } }
-        scope.launch { engine.store.settings.collect { prefs = it; begin() } }
+        scope.launch { engine.store.settings.collect { prefs = it; engine.facts.enabled.value = it["facts"] == "1"; begin() } }
+        scope.launch { engine.facts.facts.collect { facts = it } }
+        scope.launch { engine.facts.left.collect { factsLeft = it } }
         scope.launch { engine.store.library.collect { library = it; begin(); engine.makeCovers(it) } }
     }
 
@@ -123,14 +131,14 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var splash by mutableStateOf<List<app.fukreader.engine.library.Issue>?>(emptyList()); private set
     fun endSplash() { splash = null }
 
-    /** Three covers from three different titles where there are that many, preferring ones already made, so they show at once. */
-    private suspend fun pickSplash(): List<app.fukreader.engine.library.Issue> {
+    /** Any three covers that are already on this device, so real ones show at once. Null, and no splash, until there are three. */
+    private suspend fun pickSplash(): List<app.fukreader.engine.library.Issue>? {
         val chosen = ArrayList<app.fukreader.engine.library.Issue>()
-        for (t in library.titles.shuffled().take(3)) chosen += t.issues.shuffled().take(8).firstOrNull { engine.comics.hasCover(it) } ?: t.cover
-        for (i in library.issues.shuffled()) { if (chosen.size >= 3) break; if (i !in chosen) chosen += i }
-        // Give the pictures a moment to be ready; any that are late appear as they come.
-        kotlinx.coroutines.withTimeoutOrNull(900) { kotlinx.coroutines.coroutineScope { chosen.map { launch { runCatching { covers.load(it, false) } } } } }
-        return chosen
+        for (i in library.issues.shuffled()) {
+            if (chosen.none { it.cacheKey == i.cacheKey } && engine.comics.hasCover(i) && runCatching { covers.load(i, false) }.isSuccess) chosen += i
+            if (chosen.size == 3) return chosen
+        }
+        return null
     }
 
     // ---- selecting ----
@@ -248,6 +256,10 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var bySeriesInside: Boolean
         get() = pref("inside") == "series"
         set(v) { save("inside", if (v) "series" else "order") }
+    /** Ask the Grand Comics Database about series. */
+    var lookUp: Boolean
+        get() = pref("facts") == "1"
+        set(v) { save("facts", if (v) "1" else "0") }
     /** What the shelf shows: folders as they are, or every comic with all its issues. */
     val shelf get() = if (bySeries) library.series else library.titles
     val lastSync get() = pref(DriveSync.LAST)?.toLongOrNull()

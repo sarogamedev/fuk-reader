@@ -1,5 +1,8 @@
 package app.fukreader.engine.library
 
+import app.fukreader.engine.archive.pageNumber
+import kotlinx.coroutines.CompletableDeferred
+import app.fukreader.engine.archive.firstPicture
 import app.fukreader.engine.archive.ByteSource
 import app.fukreader.engine.archive.ComicArchive
 import app.fukreader.engine.archive.FileByteSource
@@ -30,6 +33,8 @@ class Comics(
     private val pages: PageStore, private val covers: PageStore, private val thumbnailer: Thumbnailer,
     private val fs: FileSystem, private val io: CoroutineDispatcher, private val quiet: CoroutineDispatcher = io,
     private val counted: (issueId: String, pages: Int) -> Unit = { _, _ -> },
+    /** Runs something in the background, whenever there is time. */
+    private val later: (suspend () -> Unit) -> Unit = { },
 ) {
     private val locks = HashMap<String, Mutex>()
     private val locksGuard = Mutex()
@@ -44,27 +49,31 @@ class Comics(
     /** The page list, read from the file once and then kept on disk. */
     suspend fun archive(issue: Issue, priority: Priority): ComicArchive = archive(issue, priority, null)
 
-    private suspend fun archive(issue: Issue, priority: Priority, open: ByteSource?): ComicArchive {
+    private suspend fun archive(issue: Issue, priority: Priority, open: ByteSource?, found: (ComicArchive) -> Boolean = { true }): ComicArchive {
         val key = "index/${issue.cacheKey}"
         covers.read(key)?.let { b -> runCatching { return Json.decodeFromString(b.decodeToString()) } }
-        val archive = if (open != null) ComicArchive.open(open, priority, issue.fileName) else source(issue).use { ComicArchive.open(it, priority, issue.fileName) }
+        val archive = if (open != null) ComicArchive.open(open, priority, issue.fileName, found) else source(issue).use { ComicArchive.open(it, priority, issue.fileName, found) }
         covers.write(key, Json.encodeToString(archive).encodeToByteArray())
         counted(issue.id, archive.pages.size)
         return archive
     }
 
+    /** Finds the pages of an issue before anyone opens it: a few kilobytes, but for a .cbr dozens of round trips. Once at a time per issue. */
+    suspend fun index(issue: Issue): ComicArchive = lock("index/${issue.cacheKey}").withLock { archive(issue, Priority.INDEX, null) }
+    suspend fun hasIndex(issue: Issue) = covers.contains("index/${issue.cacheKey}")
+
     suspend fun open(issue: Issue, scope: CoroutineScope): PageLoader {
         val source = source(issue)
         // Held for as long as the issue is open.
         scope.coroutineContext[Job]?.invokeOnCompletion { source.close() }
-        val archive = archive(issue, Priority.VISIBLE, source)
+        val archive = if (issue.source == SourceKind.DRIVE) drive.urgently { archive(issue, Priority.OPEN, source) } else archive(issue, Priority.VISIBLE, source)
         if (archive.solid) unpackSolid(issue, archive, source)
         return PageLoader(scope, archive, source, pages, issue.cacheKey)
     }
 
     /** Reads the page list ahead of time, so the issue opens at once. A .cbr on Drive takes many small requests. */
     suspend fun prepare(issue: Issue) {
-        if (issue.source == SourceKind.DRIVE) try { archive(issue, Priority.BACKGROUND) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        if (issue.source == SourceKind.DRIVE) try { index(issue) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
     }
 
     /** Solid archives have no separate pages to fetch, so all of them are unpacked up front. */
@@ -77,26 +86,43 @@ class Comics(
         for ((i, data) in found) pages.write("${issue.cacheKey}/$i", data)
     }
 
-    suspend fun hasCover(issue: Issue) = covers.contains("cover/${issue.cacheKey}")
+    suspend fun hasCover(issue: Issue) = covers.contains(front(issue))
+    /** Covers made before 1.4.2 are under "cover/": some of them show whichever page was stored first. */
+    private fun front(issue: Issue) = "front/${issue.cacheKey}"
 
-    /** A small cover image. Made once per issue, then served from disk. Safe to call from the main thread. */
+    /** A small image of the first page. Made once per issue, then served from disk. Safe to call from the main thread. */
     suspend fun cover(issue: Issue, priority: Priority = Priority.COVER): ByteArray =
-        covers.read("cover/${issue.cacheKey}") ?: withContext(quiet) { makeCover(issue, priority) } // unpacking and shrinking is heavy work
+        covers.read(front(issue)) ?: withContext(quiet) { makeCover(issue, priority) } // unpacking and shrinking is heavy work
 
-    private suspend fun makeCover(issue: Issue, priority: Priority): ByteArray {
-        val key = "cover/${issue.cacheKey}"
-        return lock(key).withLock {
-            covers.read(key)?.let { return it }
-            val pageKey = "${issue.cacheKey}/0"
-            val bytes = pages.read(pageKey) ?: source(issue).use { source ->
-                // A .cbr has no index at its end. For a cover from Drive, the first picture will do.
-                val quick = if (source is FileByteSource || issue.source == SourceKind.LOCAL || covers.contains("index/${issue.cacheKey}")) null else ComicArchive.firstOf(source, priority, issue.fileName)
-                val archive = quick ?: archive(issue, priority, source)
-                if (archive.solid && quick == null) { unpackSolid(issue, archive, source); pages.read(pageKey)!! }
-                else archive.pages.first().let { first -> archive.extract(first, source.read(first.offset, first.span, priority)) }.also { if (quick == null) pages.write(pageKey, it) }
-            }
-            thumbnailer.shrink(bytes, COVER_WIDTH).also { covers.write(key, it) }
+    private suspend fun makeCover(issue: Issue, priority: Priority): ByteArray = lock(front(issue)).withLock {
+        covers.read(front(issue))?.let { return it }
+        val old = covers.read("cover/${issue.cacheKey}")
+        if (old != null && issue.source == SourceKind.LOCAL) return old.also { covers.write(front(issue), it) }
+        val page = try { firstPage(issue, priority) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return old ?: throw e } // no connection: better than nothing
+        thumbnailer.shrink(page, COVER_WIDTH).also { covers.write(front(issue), it) }
+    }
+
+    /** Page one, as it is in the file. It is kept, so opening the issue shows it at once. */
+    private suspend fun firstPage(issue: Issue, priority: Priority): ByteArray {
+        val key = "${issue.cacheKey}/0"
+        pages.read(key)?.let { return it }
+        return source(issue).use { source ->
+            val far = source !is FileByteSource && issue.source == SourceKind.DRIVE
+            // On Drive every request costs a round trip, so the cover comes in one if the file allows it.
+            val quick = if (!far || covers.contains("index/${issue.cacheKey}")) null else firstPicture(source, priority)
+            if (far) { if (quick != null) later { index(issue) } else return@use shuffled(issue, source, priority) }
+            quick ?: archive(issue, priority, source).let { a -> if (a.solid) { unpackSolid(issue, a, source); pages.read(key)!! } else a.pages.first().let { a.extract(it, source.read(it.offset, it.span, priority)) } }
+        }.also { pages.write(key, it) }
+    }
+
+    /** The pages are in no particular order: looks for page 0 from several points at once. The rest of the list is finished afterwards. */
+    private suspend fun shuffled(issue: Issue, source: ByteSource, priority: Priority): ByteArray {
+        val cover = CompletableDeferred<ComicArchive>()
+        later {
+            try { cover.complete(archive(issue, Priority.COVER, null) { a -> if (pageNumber(a.pages.last().name) == 0) cover.complete(a.copy(pages = listOf(a.pages.last()))); true }) } catch (e: Throwable) { cover.completeExceptionally(e); throw e }
         }
+        val a = cover.await()
+        return if (a.solid) { unpackSolid(issue, a, source); pages.read("${issue.cacheKey}/0")!! } else a.pages.first().let { a.extract(it, source.read(it.offset, it.span, priority)) }
     }
 
     /** A thumbnail for the page strip, only from pages that are already on disk. */

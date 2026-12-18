@@ -1,5 +1,6 @@
 package app.fukreader.ui.series
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +100,7 @@ private fun Phone(model: AppModel, t: Title, issues: List<Any>, switch: (@Compos
                 if (t.issues.any { it.offline != OfflineState.NONE }) FilledButton("Remove downloads", { model.removeDownload(t.issues); menu = false }, Modifier.weight(1f), Ink.Surface, Ink.Paper, 44.dp, 12.dp, 13, 600)
             }
         }
-        val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list)
+        val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list); CoversAhead(model, list, issues)
         LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + if (model.picking != null) 150.dp else 24.dp)) {
             item("go") {
                 Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
@@ -107,6 +108,7 @@ private fun Phone(model: AppModel, t: Title, issues: List<Any>, switch: (@Compos
                     if (t.source == SourceKind.DRIVE) DownloadAll(model, t)
                 }
             }
+            model.holdings(t)?.let { h -> item("about") { About(model, t, h, Modifier.padding(top = 14.dp)) } }
             if (switch != null) item("switch") { Box(Modifier.padding(top = 16.dp)) { switch(Modifier.fillMaxWidth()) } }
             item("head") {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -138,11 +140,69 @@ private fun Phone(model: AppModel, t: Title, issues: List<Any>, switch: (@Compos
     }
 }
 
+@Composable
+private fun CoversAhead(model: AppModel, list: androidx.compose.foundation.lazy.LazyListState, rows: List<Any>) {
+    androidx.compose.runtime.LaunchedEffect(list, rows) {
+        androidx.compose.runtime.snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last -> model.engine.coversAhead(rows.drop(last - 1).take(40).filterIsInstance<Issue>()) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { model.engine.coversAhead(emptyList()) } }
+}
+
+/** Whether the whole series is here, and the facts behind it. */
+@Composable
+private fun About(model: AppModel, t: Title, h: app.fukreader.engine.library.Holdings, modifier: Modifier) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val num = app.fukreader.engine.library.Holdings::number
+    val fact = h.fact; val asked = model.fact(t)
+    androidx.compose.runtime.LaunchedEffect(t.factKey, model.lookUp) { if (model.lookUp) model.engine.facts.first(t) }
+    val published = fact?.let { f -> "${f.publisher} published " + if (f.ended == null) "${plural(h.total!!, "issue")} so far, since ${f.began}" else plural(h.total!!, "issue") + " in " + if (f.ended == f.began) "${f.began}" else "${f.began}–${f.ended}" }
+    val (head, body) = when {
+        h.disagrees -> "${plural(h.here, "issue")} here" to "The Grand Comics Database lists only ${h.total}. This may be a different edition"
+        h.complete && fact != null -> (if (fact.ended == null) "All ${h.total} issues so far are here" else if (h.total == 1) "The only issue is here" else "All ${h.total} issues are here") to published
+        h.missing.isNotEmpty() && fact != null -> "Missing ${h.missingText}" to "${h.here} of ${h.total} issues are here. $published"
+        h.complete -> (if (h.total == 1) "The only issue is here" else "All ${h.total} issues are here") to null
+        h.missing.isNotEmpty() -> "Missing ${h.missingText}" to if (h.total != null) "${h.here} of ${h.total} issues are here" else "Gaps between ${num(h.first)} and ${num(h.last)}. The file names don't say how many were published"
+        h.first > 1 -> (if (h.first == h.last) "Only ${num(h.first)} is here" else "${num(h.first)} to ${num(h.last)}, without gaps") to "Earlier issues aren't here. The file names don't say how many were published"
+        else -> (if (h.first == h.last) "${num(1)} is here" else "${num(1)} to ${num(h.last)}, without gaps") to "The file names don't say how many were published"
+    }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.Surface).press({ open = !open }, "$head. ${if (open) "Hide" else "Show"} details", shape = RoundedCornerShape(14.dp)).padding(14.dp), Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            if (h.complete) Icon(Glyphs.Check, 16.dp, Ink.Green, 2.8f) else if (h.missing.isNotEmpty()) Icon(Glyphs.Warning, 16.dp, Ink.Hot)
+            Label(head, 14, 700, modifier = Modifier.weight(1f), lineHeight = 1.35f); Label(if (open) "Hide" else "Details", 13, 600, Ink.Accent)
+        }
+        if (body != null) Label(body, 12, color = Ink.Muted, lineHeight = 1.4f)
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Column(Modifier.padding(top = 10.dp), Arrangement.spacedBy(7.dp)) {
+                val years = t.issues.mapNotNull { it.year }; val pages = t.issues.sumOf { it.pageCount ?: 0 }; val (span, folders) = t.path.split(" · ", limit = 2).let { if (it.size == 2) it[0] to it[1] else null to it[0] }
+                if (fact != null) { Fact("Publisher", fact.publisher); Fact("Published", if (fact.ended == null) "${fact.began}, still running" else if (fact.ended == fact.began) "${fact.began}" else "${fact.began}–${fact.ended}"); if (fact.format.isNotBlank()) Fact("Format", fact.format.replaceFirstChar { it.uppercase() }) }
+                else if (years.isNotEmpty() && span != null) Fact("Published", span)
+                Fact("Issues here", "${h.here}" + (h.total?.let { " of $it" } ?: "") + if (t.issues.size != h.here) " · ${plural(t.issues.size, "file")}" else "")
+                Fact("Numbers", if (h.first == h.last) num(h.first) else "${num(h.first)}–${num(h.last)}")
+                if (h.missing.isNotEmpty()) Fact("Missing", h.missingText, Ink.Hot)
+                Fact("Read", "${t.readCount} of ${t.issues.size}")
+                if (pages > 0) Fact("Pages", "$pages" + if (t.issues.any { it.pageCount == null }) " so far" else "")
+                Fact("Size", formatBytes(t.size)); Fact("Folder", folders.removePrefix("In "))
+            }
+        }
+        // Where the numbers come from, or how to get them.
+        val link = Modifier.padding(top = 6.dp)
+        when {
+            fact != null -> if (open) Label("Source: Grand Comics Database (CC BY-SA 4.0)", 12, 600, Ink.Accent, link.press({ model.host.openUrl(fact.url) }, "Open this series on comics.org"))
+            !model.lookUp -> if (!h.complete) Label("Check with the Grand Comics Database", 13, 600, Ink.Accent, link.press({ model.lookUp = true }))
+            asked == null -> Label("Looking it up…", 12, color = Ink.Muted, modifier = link)
+            else -> Label("Not found in the Grand Comics Database", 12, color = Ink.Muted, modifier = link)
+        }
+    }
+}
+
+@Composable
+private fun Fact(name: String, value: String, color: Color = Ink.Paper) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) { Label(name, 13, color = Ink.Muted, modifier = Modifier.width(92.dp)); Label(value, 13, 600, color, Modifier.weight(1f), lineHeight = 1.35f, tabular = true) }
+
 /** Starts a series within a folder. Opens the series by itself. */
 @Composable
 private fun SeriesHeader(model: AppModel, s: Title, modifier: Modifier) = Row(
     modifier.press({ model.open(app.fukreader.ui.app.Screen.Series(s.id)) }, "${s.name}, ${plural(s.issues.size, "issue")}").fillMaxWidth().padding(top = 22.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-) { Label(s.name, 16, 700, Ink.Accent, Modifier.weight(1f, fill = false), maxLines = 1); Label("${s.issues.size}", 13, 600, Ink.Muted, tabular = true); Icon(Glyphs.Forward, 12.dp, Ink.Dim, 2.4f) }
+) { Label(s.name, 16, 700, Ink.Accent, Modifier.weight(1f, fill = false), maxLines = 1); Label("${s.issues.size}", 13, 600, Ink.Muted, tabular = true); model.holdings(s)?.let { app.fukreader.ui.library.HoldingsLine(it, 12) }; Icon(Glyphs.Forward, 12.dp, Ink.Dim, 2.4f) }
 
 @Composable
 private fun SelectIssues(model: AppModel) = Label(if (model.picking == Picking.ISSUES) "Done" else "Select", 13, 600, Ink.Accent, Modifier.press({ if (model.picking == Picking.ISSUES) model.stopPicking() else model.pick(Picking.ISSUES) }).padding(vertical = 6.dp))
@@ -189,7 +249,7 @@ private fun Wide(model: AppModel, t: Title, issues: List<Any>, switch: (@Composa
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
     val mixed = t.issues.any { it.short == it.label }; val a = if (mixed) 27f else 18f; val c = if (mixed) 17f else 26f
-    val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(); app.fukreader.ui.app.Scrollable(model, list); CoversAhead(model, list, issues)
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(24.dp, 24.dp, 24.dp, if (model.picking != null) 150.dp else 24.dp)) {
         item("head") {
             Row(Modifier.padding(bottom = 20.dp), Arrangement.spacedBy(24.dp), Alignment.Bottom) {
@@ -212,6 +272,7 @@ private fun Wide(model: AppModel, t: Title, issues: List<Any>, switch: (@Composa
                 }
             }
         }
+        model.holdings(t)?.let { h -> item("about") { About(model, t, h, Modifier.padding(bottom = 18.dp).widthIn(max = 640.dp)) } }
         if (switch != null) item("switch") { Box(Modifier.padding(bottom = 14.dp)) { switch(Modifier.width(280.dp)) } }
         item("columns") {
             Cells(34.dp) {

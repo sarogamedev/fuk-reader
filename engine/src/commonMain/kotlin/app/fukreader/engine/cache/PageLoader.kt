@@ -166,5 +166,5 @@ class PageLoader(
         }
     }
 
-    private companion object { const val MAX_MERGE = 12L * 1024 * 1024 }
+    private companion object { const val MAX_MERGE = 4L * 1024 * 1024 }
 }

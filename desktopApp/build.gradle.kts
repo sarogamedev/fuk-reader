@@ -31,12 +31,17 @@ compose.desktop {
         local.getProperty("packaging.jdk")?.let { javaHome = it }
         jvmArgs("-Xmx1200m", "-XX:+UseZGC", "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
         if (project.hasProperty("simulate")) jvmArgs("-Dfukreader.drive=http://127.0.0.1:8099")
+        // Not "check": every project has a task of that name, and Gradle counts tasks as properties.
+        if (project.hasProperty("measure")) jvmArgs("-Dfukreader.measure=${project.property("measure")}")
+        if (project.hasProperty("line")) jvmArgs("-Dfukreader.measure.line=1")
+        if (project.hasProperty("only")) jvmArgs("-Dfukreader.measure.only=${project.property("only")}")
+        if (project.hasProperty("series")) jvmArgs("-Dfukreader.measure.series=${project.property("series")}")
         if (project.hasProperty("profile")) jvmArgs("-Dfukreader.profile=1")
         if (project.hasProperty("perf")) jvmArgs("-Dfukreader.perf=${project.property("perf")}", "-Xlog:gc:file=build/gc.log", "-Xlog:safepoint:file=build/safepoint.log")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "FUK READER"
-            packageVersion = "1.4.0"
+            packageVersion = "1.6.0"
             // crypto.ec: without it the bundled Java cannot speak TLS to Google.
             modules("java.sql", "java.naming", "java.management", "jdk.httpserver", "jdk.unsupported", "jdk.crypto.ec")
             fileAssociation("application/vnd.comicbook+zip", "cbz", "Comic Book Archive")

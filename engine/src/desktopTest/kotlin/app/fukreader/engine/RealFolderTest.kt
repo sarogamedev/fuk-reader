@@ -40,7 +40,7 @@ class RealFolderTest {
         app.fukreader.devtools.FakeDrive().use { d ->
             d.latencyMs = 80; d.bytesPerSecond = 2_500_000
             val client = app.fukreader.engine.drive.DriveClient(driveHttp(), app.fukreader.engine.drive.SimulatedAuth(true), baseUrl = d.url); val s = client.source(d.file(f.name, d.folder("T"), f), f.length())
-            val first = kotlin.time.measureTimedValue { ComicArchive.firstOf(s, Priority.COVER, f.name)!! }; val all = kotlin.time.measureTimedValue { ComicArchive.open(s, Priority.VISIBLE, f.name) }
+            val first = kotlin.time.measureTimedValue { app.fukreader.engine.archive.firstPicture(s, Priority.COVER)!! }; val all = kotlin.time.measureTimedValue { ComicArchive.open(s, Priority.VISIBLE, f.name) }
             val page = kotlin.time.measureTime { all.value.pages[0].let { all.value.extract(it, s.read(it.offset, it.span, Priority.VISIBLE)) } }
             println("MEASURED ${f.length() / 1_000_000} MB .cbr from Drive: cover index ${first.duration}, full index of ${all.value.pages.size} pages ${all.duration}, then first page $page; ${d.bytesServed.get() / 1000} kB in all")
         }

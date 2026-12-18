@@ -40,16 +40,16 @@ data class ComicArchive(
         private const val TAIL = 64L * 1024
 
         /** Reads only the index at the end of the file. Usually a single request. */
-        suspend fun open(source: ByteSource, priority: Priority, name: String = ""): ComicArchive {
+        suspend fun open(source: ByteSource, priority: Priority, name: String = "", found: (ComicArchive) -> Boolean = { true }): ComicArchive {
             if (source.size < 22) throw CorruptArchive("Not a comic archive")
             // Extensions are often wrong, so the content decides; the name only says which end to look at first.
-            if (name.endsWith(".cbr", true)) return if (isRar(source, priority)) RarIndex(source, priority).read() else openZip(source, priority)
-            return try { openZip(source, priority) } catch (e: CorruptArchive) { if (isRar(source, priority)) RarIndex(source, priority).read() else throw e }
+            if (name.endsWith(".cbr", true) && priority == Priority.OPEN) return RarIndex.fast(source, priority) ?: openZip(source, priority)
+            if (name.endsWith(".cbr", true) && priority == Priority.COVER) return RarIndex.fast(source, priority, Priority.PEEK, 5) { found(it) } ?: openZip(source, priority)
+            if (name.endsWith(".cbr", true)) return if (isRar(source, priority)) rar(source, priority, found) else openZip(source, priority)
+            return try { openZip(source, priority) } catch (e: CorruptArchive) { if (isRar(source, priority)) rar(source, priority, found) else throw e }
         }
 
-        /** Just the first picture, when reading the whole index would cost many requests. Null if it wouldn't. */
-        suspend fun firstOf(source: ByteSource, priority: Priority, name: String): ComicArchive? =
-            if (name.endsWith(".cbr", true) && isRar(source, priority)) RarIndex(source, priority).read(firstOnly = true) else null
+        private suspend fun rar(source: ByteSource, priority: Priority, found: (ComicArchive) -> Boolean) = if (priority == Priority.OPEN) RarIndex.fast(source, priority)!! else RarIndex(source, priority).read(found)
 
         private suspend fun isRar(source: ByteSource, priority: Priority) = RarIndex.matches(source.read(0, 8, priority))
 

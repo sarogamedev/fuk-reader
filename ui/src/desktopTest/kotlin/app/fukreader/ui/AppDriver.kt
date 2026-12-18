@@ -28,11 +28,13 @@ class AppDriver(val w: Int, val h: Int, private val density: Float = 1.5f, signe
         val root: File = File(System.getProperty("user.dir")).let { if (it.name == "ui") it.parentFile else it }
         val shots = File(root, "ui/build/shots").apply { mkdirs() }
     }
+    /** Stands in for comics.org: the real one answers few questions, and tests must not use them up. */
+    val comics = app.fukreader.devtools.FakeComics()
     val drive = FakeDrive().apply { mirror(File(root, "samples")); bytesPerSecond = mbps * 125_000L; latencyMs = latency }
     private val dir = Files.createTempDirectory("app").toFile()
     private val thread = Executors.newSingleThreadExecutor(); private val main = thread.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
-    val engine = Engine(desktopPlatform(File(dir, "data"), File(dir, "cache"), SimulatedAuth(signedIn), { b, n -> shrinkImage(b, n) }, drive.url))
+    val engine = Engine(desktopPlatform(File(dir, "data"), File(dir, "cache"), SimulatedAuth(signedIn), { b, n -> shrinkImage(b, n) }, drive.url, comics.url))
     lateinit var model: AppModel
     var folders = emptyList<app.fukreader.engine.library.LocalRoot>()
     /** Lists only follow a finger, not a mouse. */
@@ -67,5 +69,5 @@ class AppDriver(val w: Int, val h: Int, private val density: Float = 1.5f, signe
     fun tap(x: Float, y: Float) { down(x, y); run(32); up(x, y); run(16) }
     fun drag(x0: Float, y0: Float, x1: Float, y1: Float, ms: Int) { val n = (ms / 16).coerceAtLeast(2); for (i in 1..n) { run(16); move(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) } }
 
-    override fun close() { on { scene.close() }; scope.cancel(); engine.scope.cancel(); drive.close(); thread.shutdown(); dir.deleteRecursively() }
+    override fun close() { on { scene.close() }; scope.cancel(); engine.scope.cancel(); drive.close(); comics.close(); thread.shutdown(); dir.deleteRecursively() }
 }

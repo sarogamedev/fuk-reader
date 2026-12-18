@@ -1,5 +1,7 @@
 package app.fukreader.engine.drive
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import app.fukreader.engine.archive.ByteSource
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
@@ -103,7 +105,21 @@ class DriveClient(
     fun source(fileId: String, size: Long): ByteSource = object : ByteSource {
         override val size = size
         override suspend fun stream(offset: Long, length: Long, priority: Priority, sink: suspend (ByteArray, Int) -> Unit) =
-            download(fileId, offset, length, priority, sink)
+            if (priority == Priority.VISIBLE && length >= 2 * PART) inParts(fileId, offset, length, sink) else download(fileId, offset, length, priority, sink)
+    }
+
+    /** Puts covers and downloads on hold while [block] runs. */
+    suspend fun <T> urgently(block: suspend () -> T): T = gate.urgently(block)
+
+    /** For a page somebody is waiting for. A new connection starts slowly, so several parts side by side arrive much sooner than one whole. */
+    private suspend fun inParts(fileId: String, offset: Long, length: Long, sink: suspend (ByteArray, Int) -> Unit) = gate.run(Priority.VISIBLE) {
+        coroutineScope {
+            val parts = (length / PART).coerceIn(2, 6).toInt()
+            (0 until parts).map { k ->
+                val from = length * k / parts; val size = (length * (k + 1) / parts - from).toInt()
+                async { ByteArray(size).also { all -> var at = 0; download(fileId, offset + from, size.toLong(), Priority.OPEN) { b, n -> b.copyInto(all, at, 0, n); at += n } } }
+            }.forEach { val b = it.await(); sink(b, b.size) }
+        }
     }
 
     /** Ranged download. After a dropped connection it continues from the last byte received. */
@@ -118,6 +134,7 @@ class DriveClient(
             // A server may ignore Range and answer 200 with the whole file.
             var skip = if (response.status.value == 200) offset + done else 0L
             while (done < length) {
+                if (priority >= Priority.THUMBNAIL && priority != Priority.PEEK && priority != Priority.INDEX && gate.pressed) throw MakeWay()
                 val n = body.readAvailable(buf, 0, buf.size)
                 if (n == -1) throw ConnectionLost()
                 val drop = minOf(skip, n.toLong()).toInt(); skip -= drop
@@ -191,7 +208,8 @@ class DriveClient(
             } catch (e: Retry) {
                 if (e.waitMs == 0L) continue
                 last = backoff(DriveError(429, "Google Drive is busy. Try again in a minute."), ++failures, progress, last, e.waitMs)
-            } catch (e: DriveError) { throw e } catch (e: SignInRequired) { throw e }
+            } catch (_: MakeWay) { // queue again behind the page, and go on from the last byte
+            } catch (e: DriveError) { throw e } catch (e: SignInRequired) { throw e } catch (e: app.fukreader.engine.archive.Enough) { throw e }
             catch (e: Exception) {
                 if (e is SinkFailure) throw e.cause!!
                 val moved = progress() > last
@@ -209,9 +227,12 @@ class DriveClient(
 
     private companion object {
         const val MAX_TRIES = 5
+        const val PART = 300L * 1024
         const val FILE_FIELDS = "id,name,mimeType,size,md5Checksum,parents,modifiedTime,createdTime,trashed"
     }
 }
+
+private class MakeWay : Exception()
 
 /** Wraps errors raised while consuming bytes (full disk, damaged page), which retrying can't fix. */
 internal class SinkFailure(cause: Throwable) : Exception(cause)

@@ -67,6 +67,11 @@ fun SettingsScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) = Column
             if (hidden > 0) FilledButton("Bring back $hidden removed", { model.act { model.engine.store.restoreHidden() } }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600)
         }
     }
+    Group("SERIES DETAILS") {
+        Setting("Look up online") { Segments(listOf(false, true), model.lookUp, { if (it) "On" else "Off" }, { model.lookUp = it }, Modifier.widthIn(max = 220.dp)) }
+        Note("Asks the Grand Comics Database (comics.org) how many issues each series has, so the app can tell whether yours is complete. It sends the names and years of your series, nothing else. New series can take a while: the site answers about 30 questions an hour.")
+        if (model.lookUp && model.factsLeft > 0) Label("${plural(model.factsLeft, "series", "series")} still to look up", 12, 600, Ink.Accent)
+    }
     Group("SPEED TEST") {
         Note("Scrolls your shelf and turns pages by itself for about half a minute, then shows how smoothly it went. Your reading positions stay as they are.")
         FilledButton(if (model.report == null) "Run speed test" else "Run again", { model.report = null; model.testing = true }, color = Ink.Raised, ink = Ink.Paper, height = 44.dp, corner = 12.dp, size = 13, weight = 600, enabled = model.library.titles.isNotEmpty())

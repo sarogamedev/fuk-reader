@@ -1,5 +1,11 @@
 package app.fukreader.engine
 
+import app.fukreader.engine.library.SeriesFacts
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.combine
+import app.fukreader.engine.library.Issue
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.first
@@ -54,6 +60,9 @@ class Platform(
     val folders: FolderLister = FolderLister { null },
     /** For heavy work nobody is waiting on: few threads, and on Android low-priority ones, so drawing always comes first. */
     val quiet: CoroutineDispatcher = io.limitedParallelism(3),
+    /** False on mobile data and other connections that cost money. */
+    val unmetered: () -> Boolean = { true },
+    val factsUrl: String = "https://www.comics.org/api/v2",
 )
 
 sealed interface SyncStatus {
@@ -73,7 +82,9 @@ class Engine(val platform: Platform) {
     /** Page counts learned lately. Saved in batches: each save redraws the shelf. */
     private val counts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val downloads = Downloads(store, drive, platform.files, platform.dataDir / "offline", scope, platform.io)
-    val comics = Comics(store, drive, downloads, platform.localOpener, pages, covers, platform.thumbnailer, platform.files, platform.io, platform.quiet) { id, n -> counts.update { it + (id to n) } }
+    val comics = Comics(store, drive, downloads, platform.localOpener, pages, covers, platform.thumbnailer, platform.files, platform.io, platform.quiet, { id, n -> counts.update { it + (id to n) } }, { work -> scope.launch { runCatching { work() } } })
+    /** Off until the reader turns it on: it tells comics.org which series are here. */
+    val facts = SeriesFacts(platform.http, platform.files, platform.dataDir / "series.json", platform.io, scope, platform.factsUrl)
     val driveSync = DriveSync(drive, store)
     private val progressSync = ProgressSync(drive, store, ::deviceId)
 
@@ -95,21 +106,46 @@ class Engine(val platform: Platform) {
 
     /** True while an issue is open. Making covers ahead of time waits for that. */
     val busy = MutableStateFlow(false)
-    private var making: Job? = null
-    private var made: List<String> = emptyList()
+    /** Covers worth having before anyone asks: what is about to scroll into view, then the rest of the shelf. */
+    private val near = MutableStateFlow<List<Issue>>(emptyList())
+    private val shelf = MutableStateFlow<List<Issue>>(emptyList())
+    private val remote = MutableStateFlow<List<Issue>>(emptyList())
+    private val seen = HashSet<String>(); private val seeing = Mutex()
 
-    /** Makes the covers of comics on this device before anyone scrolls to them, titles first. */
-    fun makeCovers(library: Library) {
-        val local = library.titles.filter { it.source == SourceKind.LOCAL }
-        val order = local.map { it.cover } + local.flatMap { it.issues.drop(1) }
-        val keys = order.map { it.cacheKey }
-        if (keys == made) return
-        made = keys; making?.cancel()
-        making = scope.launch {
-            delay(1200) // the covers on screen go first
-            for (i in order) { busy.first { !it }; try { if (!comics.hasCover(i)) comics.cover(i, Priority.BACKGROUND) } catch (e: CancellationException) { throw e } catch (_: Exception) { } }
+    init { repeat(2) { scope.launch { makeAhead() } }; repeat(24) { scope.launch { indexAhead() } } }
+
+    private suspend fun makeAhead() {
+        while (true) {
+            val i = combine(near, shelf) { a, b -> a + b }.mapNotNull { l -> seeing.withLock { l.firstOrNull { it.cacheKey !in seen }?.also { seen += it.cacheKey } } }.first()
+            busy.first { !it }
+            try { if (!comics.hasCover(i)) comics.cover(i) } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { delay(20_000); seeing.withLock { seen -= i.cacheKey } } // no connection, most likely
         }
     }
+
+    /**
+     * Makes covers before anyone scrolls to them: all of them for comics on this device, and those that stand for a title
+     * or a series for comics on Drive, where each is a download. Never over a connection that is paid by the megabyte.
+     */
+    fun makeCovers(library: Library) {
+        val local = library.titles.filter { it.source == SourceKind.LOCAL }; val drive = if (platform.unmetered()) (library.titles + library.series).filter { it.source == SourceKind.DRIVE } else emptyList()
+        facts.want(library.series)
+        // What is being read first, then what stands at the front of the shelf.
+        remote.value = (library.continueReading + library.titles.map { it.next } + library.series.map { it.cover } + library.issues).filter { it.source == SourceKind.DRIVE }.distinctBy { it.cacheKey }
+        shelf.value = (local + drive).map { it.cover } + local.flatMap { it.issues.drop(1) }
+    }
+
+    /** Finds the pages of every .cbr on Drive, so that opening one never has to. About 30 kB each, done once, many side by side. */
+    private suspend fun indexAhead() {
+        while (true) {
+            val i = combine(near, remote) { a, b -> a + b }.mapNotNull { l -> seeing.withLock { l.firstOrNull { "i" + it.cacheKey !in seen }?.also { seen += "i" + it.cacheKey } } }.first()
+            try { if (i.source == SourceKind.DRIVE && !comics.hasIndex(i)) comics.index(i) } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { delay(20_000); seeing.withLock { seen -= "i" + i.cacheKey } }
+        }
+    }
+
+    /** The issues just below those on screen, so their covers are there when they scroll up. */
+    fun coversAhead(issues: List<Issue>) { near.value = issues.take(if (platform.unmetered()) 24 else 9) }
 
     private var scanning: Job? = null
 
