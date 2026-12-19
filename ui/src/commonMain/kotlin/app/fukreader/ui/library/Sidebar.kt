@@ -44,6 +44,7 @@ fun Sidebar(model: AppModel, modifier: Modifier = Modifier) = Row(modifier.fillM
             Item("Continue reading", model.shelf.count(Filter.READING::keeps), here == Screen.Home(Filter.READING)) { model.tab(Screen.Home(Filter.READING)) }
             Item("Unread", model.shelf.count(Filter.UNREAD::keeps), here == Screen.Home(Filter.UNREAD)) { model.tab(Screen.Home(Filter.UNREAD)) }
             Item("Finished", model.shelf.count(Filter.FINISHED::keeps), here == Screen.Home(Filter.FINISHED)) { model.tab(Screen.Home(Filter.FINISHED)) }
+            val running = model.shelf.count(model::ongoing); if (running > 0) Item("Ongoing", running, here == Screen.Home(Filter.ONGOING)) { model.tab(Screen.Home(Filter.ONGOING)) }
             Item("Downloaded", lib.offline.size, here == Screen.Offline) { model.tab(Screen.Offline) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

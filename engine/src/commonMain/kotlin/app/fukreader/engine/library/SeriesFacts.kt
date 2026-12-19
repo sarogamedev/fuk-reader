@@ -32,13 +32,16 @@ data class Fact(
     val numbers: List<Int>? = null, val at: Long = 0,
 ) {
     val found get() = count > 0
+    /** Still being published, so there may be more next month. */
+    val ongoing get() = found && ended == null
     val url get() = "https://www.comics.org/series/$id/"
 }
 
 /**
  * Looks up series at comics.org, one request at a time. Without an account it answers [PER_HOUR] requests an hour, so
  * nothing is asked twice and as much as possible is learned from each: once the publisher of a few series is known, one
- * list of everything it started in a year settles most of the rest. Only series names and years are sent, and nothing
+ * list of everything it started in a year settles most of the rest. A series that has ended is never asked about again;
+ * one that is [Fact.ongoing] once a month, by its number, which is one small question. Only series names and years are sent, and nothing
  * at all until [enabled].
  */
 class SeriesFacts(
@@ -99,17 +102,24 @@ class SeriesFacts(
     /** This one next: somebody is looking at it. */
     fun first(title: Title) { urgent.value = title.factKey }
 
-    private fun open(all: List<Wanted>) = all.filter { w -> saved.facts[w.key].let { f -> f == null || now() - f.at > (if (!f.found) 14 else if (f.ended == null) 30 else 365) * DAY } }.sortedByDescending { it.key == urgent.value }
+    private fun open(all: List<Wanted>) = all.filter { w -> saved.facts[w.key].let { it == null || it.due(w) } }.sortedWith(compareBy({ it.key != urgent.value }, { saved.facts[it.key] != null }))
+
+    /** An issue newer than the last one known is a sure sign that there is news. */
+    private fun Fact.due(w: Wanted) = ongoing && now() - at > (if (w.last > count) 1 else 30) * DAY
 
     private suspend fun look(open: List<Wanted>) {
+        saved.facts[open.first().key]?.let { f -> // only ongoing series are left
+            val w = open.first(); val e = json.decodeFromString<Entry>(ask("series/${f.id}"))
+            return settle(w, e)
+        }
         // Everything the answers so far can settle.
-        val settled = open.mapNotNull { w -> if (asked(w)) match(w)?.let { w to it } else null }
+        val settled = open.filter { it.key !in saved.facts }.mapNotNull { w -> if (asked(w)) match(w)?.let { w to it } else null }
         // First those that need no further question.
         (settled.firstOrNull { (w, e) -> !w.unclear(e) } ?: settled.firstOrNull())?.let { (w, e) -> return settle(w, e) }
         val w = open.first(); val home = saved.facts.values.filter { it.found }.groupingBy { it.publisher }.eachCount().maxByOrNull { it.value }?.key
         val id = home?.let { h -> saved.lists.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.publisher.name == h } }?.publisher?.id }
         // One list is cheaper than three names. The one being looked at doesn't wait for it, though.
-        if (id != null && w.key != urgent.value) open.flatMap { it.years().filter { y -> "$id/$y" !in saved.lists } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { (year, n) ->
+        if (id != null && w.key != urgent.value) open.filter { it.key !in saved.facts }.flatMap { it.years().filter { y -> "$id/$y" !in saved.lists } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { (year, n) ->
             if (n >= 3) return learn("$id/$year", "publisher" to "$id", "year_began" to "$year")
         }
         val name = w.names().firstOrNull { "name:$it" !in saved.lists }

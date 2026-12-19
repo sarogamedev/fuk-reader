@@ -41,7 +41,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "FUK READER"
-            packageVersion = "1.6.0"
+            packageVersion = "1.6.1"
             // crypto.ec: without it the bundled Java cannot speak TLS to Google.
             modules("java.sql", "java.naming", "java.management", "jdk.httpserver", "jdk.unsupported", "jdk.crypto.ec")
             fileAssociation("application/vnd.comicbook+zip", "cbz", "Comic Book Archive")

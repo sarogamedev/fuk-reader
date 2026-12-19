@@ -69,7 +69,7 @@ fun SettingsScreen(model: AppModel, wide: Boolean, top: Dp, bottom: Dp) = Column
     }
     Group("SERIES DETAILS") {
         Setting("Look up online") { Segments(listOf(false, true), model.lookUp, { if (it) "On" else "Off" }, { model.lookUp = it }, Modifier.widthIn(max = 220.dp)) }
-        Note("Asks the Grand Comics Database (comics.org) how many issues each series has, so the app can tell whether yours is complete. It sends the names and years of your series, nothing else. New series can take a while: the site answers about 30 questions an hour.")
+        Note("Asks the Grand Comics Database (comics.org) how many issues each series has, so the app can tell whether yours is complete. It sends the names and years of your series, nothing else. Each series is looked up once and remembered. Only those still being published are checked again, once a month.")
         if (model.lookUp && model.factsLeft > 0) Label("${plural(model.factsLeft, "series", "series")} still to look up", 12, 600, Ink.Accent)
     }
     Group("SPEED TEST") {

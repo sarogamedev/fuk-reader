@@ -54,7 +54,6 @@ import app.fukreader.ui.app.Screen
 import app.fukreader.ui.app.Sort
 import app.fukreader.ui.app.ago
 import app.fukreader.ui.app.hero
-import app.fukreader.ui.app.keeps
 import app.fukreader.ui.design.*
 import app.fukreader.ui.motion.LocalReduceMotion
 import app.fukreader.ui.motion.Motion
@@ -69,8 +68,9 @@ fun LibraryScreen(model: AppModel, initial: Filter, wide: Boolean, onlyLocal: Bo
     val shelf = model.shelf
     val source = remember(shelf, onlyLocal) { if (onlyLocal) shelf.filter { it.source == SourceKind.LOCAL } else shelf }
     val q = model.query.trim()
-    val titles = remember(source, filter, q, model.sort) {
-        source.filter { filter.keeps(it) && (q.isEmpty() || it.name.contains(q, true)) }.let { l ->
+    val running = source.filter(model::ongoing).mapTo(HashSet()) { it.id }
+    val titles = remember(source, filter, q, running, model.sort) {
+        source.filter { model.keeps(filter, it) && (q.isEmpty() || it.name.contains(q, true)) }.let { l ->
             when (model.sort) { Sort.ADDED -> l.sortedByDescending { it.added }; Sort.READ -> l.sortedByDescending { it.lastRead }; Sort.NAME -> l.sortedBy { it.name.lowercase() } }
         }
     }
@@ -133,7 +133,7 @@ private fun PhoneHead(model: AppModel, filter: Filter, source: List<Title>, onFi
     Row(
         Modifier.layout { m, c -> val extra = 40.dp.roundToPx(); val p = m.measure(c.copy(maxWidth = c.maxWidth + extra, minWidth = c.maxWidth + extra)); layout(c.maxWidth, p.height) { p.place(-extra / 2, 0) } }
             .horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp),
-    ) { Filter.entries.forEach { f -> FilterChip(f.label, source.count(f::keeps), f == filter) { onFilter(f) } } }
+    ) { Filter.entries.forEach { f -> val n = source.count { model.keeps(f, it) }; if (f != Filter.ONGOING || n > 0 || f == filter) FilterChip(f.label, n, f == filter) { onFilter(f) } } }
 }
 
 @Composable
@@ -312,6 +312,7 @@ private fun EmptyShelf(model: AppModel, filter: Filter, query: String, bare: Boo
         bare && syncing -> "Reading your folder…" to "Titles appear here as soon as the first scan is done."
         bare -> "No comics here yet" to "Add folders or files from ${model.host.deviceName}, or connect Google Drive."
         filter == Filter.READING -> "Nothing on the go" to "Open any issue and it will wait for you here."
+        filter == Filter.ONGOING -> "No ongoing series" to "Comics that are still being published show up here, when the shelf is sorted by series."
         filter == Filter.FINISHED -> "No finished titles yet" to "A title moves here once every issue is read."
         else -> "All caught up" to "You have started every title on your shelf."
     }
@@ -342,5 +343,5 @@ private fun WideBar(model: AppModel, title: String, onlyLocal: Boolean) = Column
 /** "All 9 here" or "2 missing". Says nothing when the files don't tell. */
 @Composable
 fun HoldingsLine(h: app.fukreader.engine.library.Holdings, size: Int, modifier: Modifier = Modifier) {
-    if (h.complete) Label(if (h.total == 1) "Complete" else "All ${h.total} here", size, 600, Ink.Green, modifier, maxLines = 1) else if (h.missing.isNotEmpty()) Label("${h.missing.size} missing", size, 600, Ink.Hot, modifier, maxLines = 1)
+    if (h.complete) Label(if (h.fact?.ongoing == true) "All ${h.total} so far" else if (h.total == 1) "Complete" else "All ${h.total} here", size, 600, Ink.Green, modifier, maxLines = 1) else if (h.missing.isNotEmpty()) Label("${h.missing.size} missing", size, 600, Ink.Hot, modifier, maxLines = 1)
 }

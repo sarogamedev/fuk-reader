@@ -15,11 +15,12 @@ class FakeComics : AutoCloseable {
         createContext("/") { ex ->
             val q = ex.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }; asked += ex.requestURI.path + "?" + q.filterKeys { it in listOf("name", "publisher", "year_began", "series", "page") }
             val page = q["page"]?.toInt() ?: 1; val size = q["page_size"]?.toInt() ?: 50
+            fun json(s: Series) = """{"id":${s.id},"name":"${s.name}","year_began":${s.began},"year_ended":${s.ended},"country":"${s.country}","language":"en","publisher":{"id":${s.publisher.hashCode() and 0xffff},"name":"${s.publisher}"},"publishing_format":"${s.format}","issue_count":${s.count}}"""
+            val one = Regex("/series/(\\d+)/$").find(ex.requestURI.path)?.let { m -> json(series.first { "${it.id}" == m.groupValues[1] }) }
             val all = if ("/issues/" in ex.requestURI.path) series.first { "${it.id}" == q["series"] }.numbers.map { """{"id":1,"number":"$it"}""" }
-            else series.filter { s -> (q["name"]?.let { s.name.contains(it, true) } ?: true) && (q["publisher"]?.let { it == "${s.publisher.hashCode() and 0xffff}" } ?: true) && (q["year_began"]?.let { it == "${s.began}" } ?: true) }
-                .map { s -> """{"id":${s.id},"name":"${s.name}","year_began":${s.began},"year_ended":${s.ended},"country":"${s.country}","language":"en","publisher":{"id":${s.publisher.hashCode() and 0xffff},"name":"${s.publisher}"},"publishing_format":"${s.format}","issue_count":${s.count}}""" }
-            val no = refuse ?: (400 to 0).takeIf { "/series/" in ex.requestURI.path && q["publication_type"]?.toIntOrNull() == null } // as the real one does
-             val b = """{"count":${all.size},"next":${if (page * size < all.size) "\"x\"" else "null"},"results":[${all.drop((page - 1) * size).take(size).joinToString(",")}]}""".encodeToByteArray()
+            else series.filter { s -> (q["name"]?.let { s.name.contains(it, true) } ?: true) && (q["publisher"]?.let { it == "${s.publisher.hashCode() and 0xffff}" } ?: true) && (q["year_began"]?.let { it == "${s.began}" } ?: true) }.map(::json)
+            val no = refuse ?: (400 to 0).takeIf { one == null && "/series/" in ex.requestURI.path && q["publication_type"]?.toIntOrNull() == null } // as the real one does
+             val b = (one ?: """{"count":${all.size},"next":${if (page * size < all.size) "\"x\"" else "null"},"results":[${all.drop((page - 1) * size).take(size).joinToString(",")}]}""").encodeToByteArray()
             if (no != null) { ex.responseHeaders["Retry-After"] = "${no.second}"; ex.sendResponseHeaders(no.first, -1) } else { ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.write(b) }
             ex.close()
         }

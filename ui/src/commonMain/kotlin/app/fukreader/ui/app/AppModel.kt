@@ -37,10 +37,10 @@ sealed interface Screen {
     data class Reader(val issueId: String, val from: String, val within: String? = null) : Screen
 }
 
-enum class Filter(val label: String) { ALL("All"), READING("Reading"), UNREAD("Unread"), FINISHED("Finished") }
+enum class Filter(val label: String) { ALL("All"), READING("Reading"), UNREAD("Unread"), FINISHED("Finished"), ONGOING("Ongoing") }
 enum class Sort(val label: String) { ADDED("Recently added"), READ("Recently read"), NAME("Name") }
 
-fun Filter.keeps(t: Title) = when (this) { Filter.ALL -> true; Filter.READING -> t.isReading; Filter.UNREAD -> t.isUnread; Filter.FINISHED -> t.isFinished }
+fun Filter.keeps(t: Title) = when (this) { Filter.ALL -> true; Filter.READING -> t.isReading; Filter.UNREAD -> t.isUnread; Filter.FINISHED -> t.isFinished; Filter.ONGOING -> false /* see AppModel.keeps */ }
 
 /** What the app needs from the window or activity around it. */
 interface Host {
@@ -82,6 +82,9 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var factsLeft by mutableStateOf(0); private set
     /** What is known about a series. Null if nobody has asked yet. */
     fun fact(t: Title) = if (lookUp && t.isSeries) facts[t.factKey] else null
+    /** Still being published, as far as anybody has looked. */
+    fun ongoing(t: Title) = fact(t)?.ongoing == true
+    fun keeps(f: Filter, t: Title) = if (f == Filter.ONGOING) ongoing(t) else f.keeps(t)
     fun holdings(t: Title) = if (t.isSeries) t.holdings(fact(t)) else null
     var notice by mutableStateOf<String?>(null)
     var connecting by mutableStateOf(false); private set

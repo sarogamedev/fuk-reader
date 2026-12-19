@@ -53,7 +53,7 @@ class SeriesViewTest {
             val logan = d.on { d.model.shelf.single { it.name == "Old Man Logan" } }; d.on { d.model.open(Screen.Series(logan.id)) }; d.run(1400); d.shot("o-1off"); assertEquals(0, d.comics.asked.size)
             d.on { d.model.lookUp = true }; d.until("answer") { d.model.fact(logan) != null }; d.run(700); d.tap(195f, 335f); d.run(900); d.shot("o-2found"); assertEquals(listOf(4, 5), d.on { d.model.holdings(logan)!!.missing })
             d.until("all") { d.model.factsLeft == 0 }; d.on { d.model.back() }; d.run(900); d.shot("o-3shelf"); assertTrue(d.on { d.model.fact(d.model.shelf.first { it.name.startsWith("Amazing") })!!.found.not() })
-            d.on { d.model.tab(Screen.Settings) }; d.run(700); d.on { d.model.scroller = null }; d.shot("o-4settings")
+            d.on { d.model.tab(Screen.Home(app.fukreader.ui.app.Filter.ONGOING)) }; d.run(1200); d.shot("o-4ongoing"); assertEquals(listOf("Spider-Verse"), d.on { d.model.shelf.filter(d.model::ongoing).map { it.name } })
         } finally { dir.deleteRecursively() }
     }
 

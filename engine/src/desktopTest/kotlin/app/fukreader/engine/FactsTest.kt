@@ -30,6 +30,7 @@ import org.junit.After
 class FactsTest {
     private val site = FakeComics(); private val dir = Files.createTempDirectory("facts").toFile(); private val scopes = ArrayList<CoroutineScope>(); private var clock = 1_800_000_000_000
     @After fun close() { scopes.forEach { it.cancel() }; site.close(); dir.deleteRecursively() }
+    private val DAY = 24 * 3_600_000L
     private fun facts(on: Boolean = true) = CoroutineScope(SupervisorJob() + Dispatchers.IO).let { s -> scopes += s; SeriesFacts(driveHttp(), FileSystem.SYSTEM, dir.toOkioPath() / "series.json", Dispatchers.IO, s, site.url) { clock }.also { it.enabled.value = on } }
     private fun shelf(vararg files: String): List<Title> {
         val names = IssueName.all(files.toList(), "Arc"); val t = Title("t", "Arc", "Arc", SourceKind.LOCAL, files.mapIndexed { i, f -> Issue(f, "t", "Arc", SourceKind.LOCAL, f, null, 1, f, 0, false, null, null, OfflineState.NONE, null, names[i]) })
@@ -64,6 +65,21 @@ class FactsTest {
         site.series = listOf(Series(1, "1602: Witch Hunter", 2015, 2015, 4)) + (2..9).map { Series(it, "Hero $it X", 2015, 2015, 3) }
         val h = facts().also { f -> f.want(shelf(*run("1602 Witch Hunter", 2015, 1, 2, 3, 4))); withTimeout(10_000) { f.facts.first { it.size == 1 } } }.let { f -> val all = shelf(*run("1602 Witch Hunter", 2015, 1, 2, 3, 4), *(2..9).flatMap { run("Hero $it X", 2015, 1, 2, 3).toList() }.toTypedArray()); f.want(all); withTimeout(10_000) { f.facts.first { m -> all.all { m[it.factKey]?.found == true } } } }
         assertEquals(1, h.values.first { "1602" in it.name }.id)
+    }
+
+    @Test fun onlyOngoingSeriesAreAskedAboutAgain() = runBlocking {
+        fun at(saga: Int, ended: Int?) = listOf(Series(1, "Old Man Logan", 2015, 2015, 5), Series(2, "Secret Wars", 2015, 2016, 9), Series(3, "Saga", 2012, ended, saga, "Image"), Series(4, "Hero", 2015, 2015, 2))
+        site.series = at(3, null); val shelf = shelf(*run("Old Man Logan", 2015, 1, 2, 3, 4, 5), *run("Secret Wars", 2015, *IntArray(9) { it + 1 }), *run("Saga", 2012, 1, 2, 3), *run("Nobody Knows This", 2015, 1))
+        val f = facts(); fun saga() = shelf.first { it.name == "Saga" }.let { it.holdings(f.facts.value[it.factKey])!! }
+        f.all(shelf); assertTrue(saga().complete && saga().fact!!.ongoing); val n = site.asked.size
+        clock += 20 * DAY; f.want(shelf); delay(400); assertEquals(n, site.asked.size, "asked again too soon")
+        // A month on, #4 is out. One question, and only about this series.
+        site.series = at(4, null); clock += 15 * DAY; f.want(shelf); withTimeout(10_000) { f.facts.first { m -> m.values.any { it.name == "Saga" && it.count == 4 } } }; delay(300)
+        assertEquals("#04", saga().missingText); site.asked.drop(n).let { new -> assertTrue(new.size <= 2 && new.all { "/series/3/" in it || "series=3" in it }, "$new") }
+        // It ends with #5. Years later nothing is asked any more, nor about the one nobody knows.
+        site.series = at(5, 2012); clock += 40 * DAY; f.want(shelf); withTimeout(10_000) { f.facts.first { m -> m.values.any { it.name == "Saga" && it.ended != null } } }; delay(300); val last = site.asked.size
+        clock += 2000 * DAY; f.want(shelf); delay(400); assertEquals(last, site.asked.size); assertEquals(0, f.left.value)
+        facts().all(shelf); delay(200); assertEquals(last, site.asked.size)
     }
 
     @Test fun staysWithinTheHourAndOffUntilAskedFor() = runBlocking {
