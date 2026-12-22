@@ -21,7 +21,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okio.FileNotFoundException
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 
 /** What the Grand Comics Database says about a series. [count] is 0 if it doesn't know it. */
@@ -76,7 +78,7 @@ class SeriesFacts(
 
     init {
         scope.launch {
-            withContext(io) { runCatching { saved = json.decodeFromString(fs.read(file) { readUtf8() }) } }; _facts.value = saved.facts
+            withContext(io) { runCatching { saved = json.decodeFromString(load()) } }; _facts.value = saved.facts
             while (true) {
                 enabled.first { it }
                 val seen = wanted.value // before looking, or a change in between would go unnoticed
@@ -191,6 +193,12 @@ class SeriesFacts(
             in 400..499 -> throw Wait(HOUR) // the question is wrong or unwelcome: repeating it won't help
             else -> throw Exception("comics.org answered with error $s")
         }
+    }
+
+    /** Windows can refuse a file for a moment, while it is being replaced or scanned. Giving up at once would mean asking everything again. */
+    private suspend fun load(): String {
+        repeat(5) { try { return fs.read(file) { readUtf8() } } catch (e: FileNotFoundException) { if (!fs.exists(file)) throw e } catch (_: IOException) { }; delay(100) }
+        return fs.read(file) { readUtf8() }
     }
 
     private suspend fun save(s: Saved) {
