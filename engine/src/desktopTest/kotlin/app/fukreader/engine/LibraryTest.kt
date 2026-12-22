@@ -10,6 +10,8 @@ import app.fukreader.engine.library.Library
 import app.fukreader.engine.library.OfflineState
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -112,8 +114,10 @@ class LibraryTest {
         e.downloads.add(listOf(e.issue("A 1.cbz")))
         withTimeout(10.seconds) { e.store.library.first { l -> l.issues.single().offline == OfflineState.READY } }
         server.close()
-        val l = withTimeout(3.seconds) { e.comics.open(e.issue("A 1.cbz"), e.scope) }; l.focus(7)
+        val reader = CoroutineScope(e.scope.coroutineContext + Job())
+        val l = withTimeout(3.seconds) { e.comics.open(e.issue("A 1.cbz"), reader) }; l.focus(7)
         assertContentEquals(Random(108).nextBytes(900_000), withTimeout(3.seconds) { l.bytes(7) })
+        reader.cancel() // as leaving the reader does; Windows can't delete the file before it is closed
         e.downloads.remove(listOf(e.issue("A 1.cbz"))); assertEquals(0, e.downloads.usedBytes()); assertEquals(OfflineState.NONE, e.issue("A 1.cbz").offline)
     }
 
