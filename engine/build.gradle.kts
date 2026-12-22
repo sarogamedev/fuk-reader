@@ -29,7 +29,7 @@ kotlin {
         }
         val desktopMain by getting {
             dependsOn(jvmShared)
-            dependencies { implementation(libs.sqldelight.jvm) }
+            dependencies { implementation(libs.sqldelight.jvm); implementation(libs.jna.platform) }
         }
         androidMain {
             dependsOn(jvmShared)

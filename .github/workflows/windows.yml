@@ -1,0 +1,68 @@
+# Makes the Windows installer, which can only be made on Windows. Start it from the Actions tab, or push to the "windows" branch.
+name: Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows]
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: corretto, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Add the Google client ID
+        shell: bash
+        env:
+          ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if [ -z "$ID" ] || [ -z "$SECRET" ]; then echo "::error::Add the secrets GOOGLE_DESKTOP_CLIENT_ID and GOOGLE_DESKTOP_CLIENT_SECRET first"; exit 1; fi
+          printf 'google.desktop.clientId=%s\ngoogle.desktop.clientSecret=%s\n' "$ID" "$SECRET" > local.properties
+      - name: Make the installer
+        shell: bash
+        run: |
+          ./gradlew :desktopApp:packageExe
+          mkdir out && cp desktopApp/build/compose/binaries/main/exe/*.exe out/
+      - uses: actions/upload-artifact@v4
+        with: { name: FUK-READER-windows, path: out/*.exe, if-no-files-found: error }
+      - name: Install it and open two comics
+        shell: pwsh
+        run: ./.github/try-installer.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots/ }
+
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { part: [engine, States, Screens, Turns, rest] } # the slow screen tests each get their own machine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: corretto, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Draw the sample comics
+        shell: bash
+        run: |
+          ./gradlew :devtools:installDist
+          devtools/build/install/devtools/bin/devtools samples samples ui/src/commonMain/composeResources/font/ArchivoBlack.ttf
+      - name: Test
+        shell: bash
+        run: |
+          case "${{ matrix.part }}" in
+            engine) ./gradlew :engine:desktopTest ;;
+            rest) # every other class, so a new one is never left out
+              ./gradlew :ui:desktopTest $(grep -l '@Test' ui/src/desktopTest/kotlin/app/fukreader/ui/*.kt | xargs -n1 basename | sed 's/\.kt$//' | grep -vxE 'States|Screens|Turns' | sed 's/^/--tests *./') ;;
+            *) ./gradlew :ui:desktopTest --tests '*.${{ matrix.part }}' ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "tests-${{ matrix.part }}", path: "*/build/reports/tests/" }

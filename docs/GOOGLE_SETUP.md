@@ -18,7 +18,7 @@ You do this once. It creates the IDs that let Google recognise the app. Menu nam
 
 Don't skip step 4. While an app is in *Testing*, Google signs everyone out after 7 days. You don't need to send it for verification: an unverified app works for up to 100 people, who see a "Google hasn't verified this app" page once. Choose **Advanced → Go to … (unsafe)** there.
 
-## 3. Mac client ID
+## 3. Mac and Windows client ID
 
 1. Open <https://console.cloud.google.com/auth/clients> and press **Create client**. Application type: **Desktop app**.
 2. Copy the client ID and secret into `local.properties` in the project folder. That file is ignored by git.
@@ -28,7 +28,7 @@ Don't skip step 4. While an app is in *Testing*, Google signs everyone out after
    google.desktop.clientSecret=GOCSPX-…
    ```
 
-3. Build the Mac app again (see the README).
+3. Build the Mac app again (see the README). For Windows, put the same two values in the GitHub repository's secrets.
 
 ## 4. Android client ID
 
@@ -50,7 +50,7 @@ The APK is signed with this computer's debug key unless `local.properties` names
 
 | You see | Do this |
 |---|---|
-| "Google sign-in isn't set up yet" (Mac) | Fill in `local.properties`, then rebuild. |
+| "Google sign-in isn't set up yet" (Mac, Windows) | Fill in `local.properties`, then rebuild. |
 | "Google doesn't know this build of the app yet" (Android) | The package name or SHA-1 doesn't match. Repeat part 4. |
 | "The app needs permission to see your Drive files" | The Drive box was left unticked. Connect again and tick it. |
 | Signed out every week | The app is still in *Testing*. Repeat part 2, step 4. |

@@ -27,5 +27,5 @@ fun desktopPlatform(data: File, cache: File, auth: DriveAuth, thumbnailer: Thumb
 fun listFolder(location: String): List<LocalEntry>? {
     val root = File(location).takeIf { it.isDirectory } ?: return null
     return root.walkTopDown().onEnter { !it.name.startsWith(".") || it == root }.filter { it.isFile && isComicFile(it.name) }
-        .map { LocalEntry(it.parentFile.relativeTo(root).path.split('/').filter(String::isNotEmpty), LocalFile(it.name, it.path, it.parentFile.name, it.length(), it.lastModified())) }.toList()
+        .map { LocalEntry(it.parentFile.relativeTo(root).invariantSeparatorsPath.split('/').filter(String::isNotEmpty), LocalFile(it.name, it.path, it.parentFile.name, it.length(), it.lastModified())) }.toList()
 }

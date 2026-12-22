@@ -288,7 +288,7 @@ private fun PhoneBottom(model: AppModel, issue: Issue, s: ReaderState?, bottom: 
 
 @Composable
 private fun WideTop(model: AppModel, issue: Issue, s: ReaderState?, two: Boolean) = Column {
-    Box(Modifier.fillMaxWidth().height(52.dp).background(Ink.Bar).then(app.fukreader.ui.app.LocalWindowDrag.current).padding(end = 16.dp, start = if (isDesktop && !model.host.fullscreen) 84.dp else 16.dp)) {
+    Box(Modifier.fillMaxWidth().height(52.dp).background(Ink.Bar).then(app.fukreader.ui.app.LocalWindowDrag.current).padding(end = 16.dp, start = if (model.host.buttonsInBar && !model.host.fullscreen) 84.dp else 16.dp)) {
         Row(Modifier.align(Alignment.CenterStart).press({ model.back() }, "Back to ${issue.titleName}", shape = RoundedCornerShape(8.dp)).height(32.dp).widthIn(max = 240.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Glyphs.Back, 14.dp, Ink.Soft, 2.4f); Label(issue.titleName, 13, color = Ink.Soft, maxLines = 1) }
         Row(Modifier.align(Alignment.Center)) { Label(issue.longLabel + " ", 13, 700, maxLines = 1); Label("· " + pageText(s), 13, 500, Ink.Muted, tabular = true) }
         Row(Modifier.align(Alignment.CenterEnd), Arrangement.spacedBy(6.dp)) {

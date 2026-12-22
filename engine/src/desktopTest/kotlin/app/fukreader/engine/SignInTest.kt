@@ -4,7 +4,9 @@ import app.fukreader.devtools.FakeDrive
 import app.fukreader.engine.drive.DriveClient
 import app.fukreader.engine.drive.SignInRequired
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import java.net.URI
+import java.nio.file.Files
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,7 +30,7 @@ class SignInTest {
         }
     }
 
-    @Test fun keychain() {
-        val k = Keychain("app.fukreader.test"); k.write("1//abc-DEF_123"); assertEquals("1//abc-DEF_123", k.read()); k.write("second"); assertEquals("second", k.read()); k.write(null); assertEquals(null, k.read())
+    @Test fun secretStore() {
+        val k = if (onWindows) WindowsVault(File(Files.createTempDirectory("vault").toFile(), "key")) else Keychain("app.fukreader.test"); k.write("1//abc-DEF_123"); assertEquals("1//abc-DEF_123", k.read()); k.write("second"); assertEquals("second", k.read()); k.write(null); assertEquals(null, k.read())
     }
 }

@@ -5,6 +5,8 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import app.fukreader.engine.Windows
+import app.fukreader.engine.onWindows
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
@@ -14,7 +16,7 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 
 private val reduceMotion by lazy {
-    runCatching {
+    if (onWindows) Windows.reducesMotion() else runCatching {
         ProcessBuilder("defaults", "read", "com.apple.universalaccess", "reduceMotion").start().inputStream.bufferedReader().readText().trim() == "1"
     }.getOrDefault(false)
 }

@@ -12,6 +12,7 @@ activity = "1.10.1"
 coreKtx = "1.16.0"
 work = "2.11.2"
 junrar = "8.1.2"
+jna = "5.19.1"
 playAuth = "22.0.0"
 compileSdk = "35"
 minSdk = "26"
@@ -38,6 +39,7 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx"
 androidx-work = { module = "androidx.work:work-runtime", version.ref = "work" }
 play-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "playAuth" }
 
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
 
 [plugins]

@@ -29,14 +29,13 @@ import app.fukreader.ui.app.Screen
 import app.fukreader.ui.app.keeps
 import app.fukreader.ui.design.*
 import app.fukreader.ui.motion.Motion
-import app.fukreader.ui.platform.isDesktop
 
 @Composable
 fun Sidebar(model: AppModel, modifier: Modifier = Modifier) = Row(modifier.fillMaxHeight().width(240.dp).background(Ink.Sidebar)) {
     val here = model.stack.lastOrNull { it !is Screen.Reader && it !is Screen.Series } ?: Screen.Home()
     val lib = model.library
     // Leaves room for the window buttons at the top on the Mac.
-    Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp, top = if (isDesktop) 50.dp else 24.dp, bottom = 16.dp), Arrangement.spacedBy(22.dp)) {
+    Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp, top = if (model.host.buttonsInBar) 50.dp else 24.dp, bottom = 16.dp), Arrangement.spacedBy(22.dp)) {
         Row(Modifier.fillMaxWidth().then(app.fukreader.ui.app.LocalWindowDrag.current).padding(horizontal = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Logo(28.dp, 13, 7.dp); Display("FU#K READER", 15) }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Label("LIBRARY", 11, 700, Ink.Dim, Modifier.padding(start = 8.dp, bottom = 6.dp), tracking = 1f)

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,8 +98,13 @@ class Downloads(
 
     private fun path(id: String, version: String) = dir / "${id.hash()}-$version.cbz"
     private fun part(id: String, version: String) = dir / "${id.hash()}-$version.part"
-    private fun delete(id: String, keep: String? = null) {
-        if (fs.exists(dir)) fs.list(dir).filter { it.name.startsWith(id.hash()) && it.name != keep }.forEach { fs.delete(it) }
+    /** Windows won't delete a file the reader still has open, so what is left is tried again a little later. */
+    private suspend fun delete(id: String, keep: String? = null) {
+        for (wait in listOf(0L, 500L, 2000L)) {
+            delay(wait)
+            val left = if (fs.exists(dir)) fs.list(dir).filter { it.name.startsWith(id.hash()) && it.name != keep } else emptyList()
+            if (left.count { runCatching { fs.delete(it) }.isFailure } == 0) return
+        }
     }
 
     private companion object { const val PIECE = 2L * 1024 * 1024 }

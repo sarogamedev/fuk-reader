@@ -18,6 +18,7 @@ import app.fukreader.engine.library.LocalFile
 import app.fukreader.engine.library.LocalRoot
 import app.fukreader.engine.library.Title
 import app.fukreader.engine.sync.DriveSync
+import app.fukreader.ui.platform.isDesktop
 import app.fukreader.ui.library.CoverImages
 import app.fukreader.ui.reader.Fit
 import app.fukreader.ui.reader.TurnStyle
@@ -44,8 +45,12 @@ fun Filter.keeps(t: Title) = when (this) { Filter.ALL -> true; Filter.READING ->
 
 /** What the app needs from the window or activity around it. */
 interface Host {
-    /** "this Mac" or "this device" */
+    /** "this Mac", "this PC" or "this device" */
     val deviceName: String
+    /** What to press to search, on computers. */
+    val searchKeys: String get() = "⌘F"
+    /** The window buttons sit in the app's own bars, as on the Mac, so those leave room for them. */
+    val buttonsInBar: Boolean get() = isDesktop
     suspend fun pickComics(): List<LocalFile>
     /** One or more folders, depending on what the system's picker allows. */
     suspend fun pickFolders(): List<LocalRoot>
@@ -105,7 +110,7 @@ class AppModel(val engine: Engine, val host: Host, val scope: CoroutineScope) {
     var scroller: androidx.compose.foundation.gestures.ScrollableState? = null
     var reader: app.fukreader.ui.reader.ReaderState? = null
 
-    /** Lets ⌘F put the cursor in the search field. */
+    /** Lets ⌘F or Ctrl F put the cursor in the search field. */
     val searchRequester = androidx.compose.ui.focus.FocusRequester()
     val searchFocus: androidx.compose.ui.Modifier get() = androidx.compose.ui.Modifier.focusRequester(searchRequester)
     /** The open reader, so the window can send it key presses. */

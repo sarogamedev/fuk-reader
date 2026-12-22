@@ -327,7 +327,7 @@ private fun WideBar(model: AppModel, title: String, onlyLocal: Boolean) = Column
     Row(Modifier.fillMaxWidth().height(56.dp).then(LocalWindowDrag.current).padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Label(title, 15, 700, modifier = Modifier.weight(1f), maxLines = 1)
         SearchField(model.query, { model.query = it }, Modifier.width(280.dp).then(model.searchFocus), 32.dp, 8.dp, 13, outlined = false) {
-            Box(Modifier.border(1.dp, Ink.Outline, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)) { Label("⌘F", 11, color = Ink.Muted) }
+            Box(Modifier.border(1.dp, Ink.Outline, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)) { Label(model.host.searchKeys, 11, color = Ink.Muted) }
         }
         Box(Modifier.press({ model.sort = Sort.entries[(model.sort.ordinal + 1) % Sort.entries.size] }, shape = RoundedCornerShape(8.dp)).height(32.dp).clip(RoundedCornerShape(8.dp)).background(Ink.Surface).padding(horizontal = 12.dp), Alignment.Center) { Label("Sort: ${model.sort.label}", 13, color = Ink.Soft, maxLines = 1) }
         if (onlyLocal) FilledButton("Add comics…", { model.adding = true }, height = 32.dp, corner = 8.dp, size = 13, pad = 14.dp)

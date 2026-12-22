@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 
 /**
@@ -42,13 +43,14 @@ class PageStore(private val fs: FileSystem, private val root: Path, private val 
         fs.createDirectories(path.parent!!)
         val tmp = path.parent!! / "${path.name}.${Random.nextInt().toUInt()}.$run.tmp"
         fs.write(tmp) { write(data) }
-        fs.atomicMove(tmp, path)
+        // Windows won't replace a file somebody is reading. That file has the same page in it.
+        try { fs.atomicMove(tmp, path) } catch (e: IOException) { runCatching { fs.delete(tmp) }; if (!fs.exists(path)) throw e }
         lock.withLock { total += data.size - (lru.remove(key) ?: 0); lru[key] = data.size.toLong() }
         scan()
         lock.withLock { trim() }
     }
 
-    suspend fun clear() = withContext(io) { scan(); lock.withLock { fs.deleteRecursively(root, mustExist = false); lru.clear(); total = 0 } }
+    suspend fun clear() = withContext(io) { scan(); lock.withLock { if (fs.exists(root)) fs.listRecursively(root).toList().asReversed().forEach { runCatching { fs.delete(it) } }; lru.clear(); total = 0 } }
 
     private fun trim() {
         val it = lru.entries.iterator()
@@ -68,7 +70,7 @@ class PageStore(private val fs: FileSystem, private val root: Path, private val 
             lock.withLock {
                 val recent = LinkedHashMap(lru); lru.clear()
                 for ((p, m) in found) {
-                    val key = p.relativeTo(root).toString()
+                    val key = p.relativeTo(root).segments.joinToString("/")
                     if (p.name.endsWith(".tmp")) { if (!p.name.endsWith(".$run.tmp")) runCatching { fs.delete(p, mustExist = false) } } else if (key !in recent) { lru[key] = m.size ?: 0; total += m.size ?: 0 }
                 }
                 lru.putAll(recent); scanned = true
